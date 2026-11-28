@@ -99,6 +99,18 @@ The compiler rejects mixed Boolean and numeric operands instead of coercing `Tru
 
 QWED does not infer the sort of an undeclared name from a Boolean literal, because that would hide a translation that forgot the declaration.
 
+### Decimal literals
+
+In releases after v12.0.0, QWED reads a decimal literal from its text as the exact fraction it writes: `0.1` is 1/10, and `0.10000000000000001` is a different number. This applies to the DSL (`DSLLogicVerifier`) and to Python-style formulas passed to `LogicVerifier`. Earlier releases rounded a decimal to the nearest float first, so `prove_from_dsl` and `prove_theorem` proved `0.1 == 0.10000000000000001` and refuted `1.00000000000000001 > 1`. The earlier rounding also read `1e-400` as `0` and `1e400` as infinity.
+
+QWED refuses these literals instead of reading them:
+
+- `inf`, `nan` and `sNaN`, in any spelling Python reads as a number. Earlier releases read `sNaN` as a variable name.
+- A decimal whose reduced fraction needs more than 4,000 digits in the numerator or the denominator, such as `1e-4000`. When the Python process sets a lower limit for converting integers to text, that limit applies instead.
+- Any decimal literal longer than 12,000 characters.
+
+In the DSL, a refused literal is a parse error, so `verify_from_dsl()` and `prove_from_dsl()` return `ERROR`. A `LogicVerifier` formula with a refused literal is never `VERIFIED`. `POST /verify/logic` is unaffected: it refuses a decimal in the model's translation (see [Categorical string constants fail closed](#categorical-string-constants-fail-closed)).
+
 ### Examples
 
 ```python
