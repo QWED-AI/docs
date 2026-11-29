@@ -197,14 +197,21 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    ```
 
 2. **Configure Secrets & ConfigMaps**
-   Edit `deploy/kubernetes/secret.yaml` and fill in every value. The file ships with empty values for `DATABASE_URL`, `API_KEY_SECRET`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, and your LLM provider key. The server refuses to start while the JWT or lookup secret is empty, and fails closed on the first audit write while the audit secret is empty. The `DATABASE_URL` is stored in the Secret (not the ConfigMap) because it contains credentials.
+   The Secret template is `deploy/kubernetes/secret.yaml.example`. From the repository root, copy it outside the checkout and make the copy readable only by you, then fill it in there:
+   ```bash
+   cp -n deploy/kubernetes/secret.yaml.example ../qwed-secret.yaml
+   chmod 600 ../qwed-secret.yaml
+   ```
+   The template ships with empty values for `DATABASE_URL`, `API_KEY_SECRET`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, the optional `QWED_SIGNING_KEY`, and the LLM provider keys. Fill in every value not marked optional, and the key of the provider you use. The server refuses to start while the JWT or lookup secret is empty, and fails closed on the first audit write while the audit secret is empty. The Secret holds `DATABASE_URL` (not the ConfigMap) because it contains credentials.
+
+   `cp -n` leaves a copy you have already filled in as it is. The repository never commits a copy outside its checkout, and switching releases does not overwrite it. Keep the copy out of any other repository as well.
    ```bash
    kubectl apply -f deploy/kubernetes/configmap.yaml
-   kubectl apply -f deploy/kubernetes/secret.yaml
+   kubectl apply -f ../qwed-secret.yaml
    ```
 
    <Tip>
-   For production, use [Sealed Secrets](https://sealed-secrets.netlify.app/) or [External Secrets Operator](https://external-secrets.io/) instead of storing plain-text values in `secret.yaml`.
+   For production, use [Sealed Secrets](https://sealed-secrets.netlify.app/) or [External Secrets Operator](https://external-secrets.io/) instead of storing plain-text values in a Secret file.
    </Tip>
 
 3. **Deploy Application**
