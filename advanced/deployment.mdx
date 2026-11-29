@@ -210,6 +210,11 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    kubectl apply -f ../qwed-secret.yaml
    ```
 
+   Pods read the ConfigMap when they start, so a pod started before a change keeps its old value. After you change the ConfigMap, restart the pods:
+   ```bash
+   kubectl rollout restart deployment/qwed-core -n qwed
+   ```
+
    <Tip>
    For production, use [Sealed Secrets](https://sealed-secrets.netlify.app/) or [External Secrets Operator](https://external-secrets.io/) instead of storing plain-text values in a Secret file.
    </Tip>
