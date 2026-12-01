@@ -531,6 +531,13 @@ result = guard.verify_filing_requirement(payment)
 
 <Note>
   **Fails closed on unmodeled payment types.** Payment types without a defined filing rule return `{"filing_required": "UNVERIFIABLE", "form": None, "reason": "No filing rule configured for payment type '<TYPE>'. Cannot verify filing requirement — manual determination required."}`. Treat any value other than `True` or `False` as a hold-and-escalate signal — the guard will not silently report `filing_required=False` for a payment category it has not been configured to evaluate.
+
+  The guard returns the same `"UNVERIFIABLE"` shape for a payment amount it cannot evaluate. Before, these returned `filing_required: False`:
+
+  - An amount that is not a `Decimal`, for example a float assigned after you construct `ContractorPayment`, which does not validate assignment: `"Payment amount must be a Decimal (got float). Cannot verify filing requirement."`
+  - A negative or non-finite amount: `"Payment amount must be finite and non-negative (got <amount>). Cannot verify filing requirement."` The guard cuts the amount text to 40 characters.
+
+  `"UNVERIFIABLE"` is a non-empty string, so `if result["filing_required"]:` reads it as filing required. Compare with `is True` and `is False` instead.
 </Note>
 
 ## India (CBDT)
@@ -873,7 +880,17 @@ guard.verify_gstin_format("INVALID")           # {"verified": False, "error": "I
 
 Any text that contains `PERSONAL` blocks as personal consumption, whether or not the rest of the category is recognised.
 
-The guard classifies the category before it parses `amount` and `tax_paid`, so an unknown category with malformed amounts is still `UNKNOWN_CATEGORY`. In `TaxPreFlight`, an `expense_claim` with an unrecognised category blocks.
+The guard decides in this order: an unknown category, then a blocked or personal-consumption category, then the amounts, then the gift ceiling or eligible result. So an unknown category with malformed amounts is still `UNKNOWN_CATEGORY`, and a blocked category with malformed amounts still returns its Section 17(5) or personal-consumption result. In `TaxPreFlight`, an `expense_claim` with an unrecognised category blocks.
+
+For gift and eligible categories, the guard validates `amount` and then `tax_paid`. Every invalid amount returns `verified: False` and `eligible_itc: "0"`, and `to_diagnostic()` returns `BLOCKED`:
+
+| Amount | Result |
+| --- | --- |
+| Non-numeric, boolean or non-finite | `reason` such as `"amount must be a numeric value."` or `"tax_paid must be a finite numeric value."`. No `audit_trace` |
+| Negative | `reason` `"<field> must be a non-negative numeric value."`, audit trace rule `ITC_INVALID_AMOUNT` with outcome `NEGATIVE_AMOUNT` and inputs `field` and `value` |
+| More than 1,000 digits either side of the decimal point | `reason` `"<field> is outside the supported numeric range."`, audit trace rule `ITC_INVALID_AMOUNT` with outcome `OUT_OF_RANGE` |
+
+Before, a negative gift `amount` counted as "INR 50,000 or less" and verified, and a negative `tax_paid` came back as eligible credit.
 
 ```python
 from qwed_tax.guards.indirect_tax_guard import InputCreditGuard
