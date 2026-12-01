@@ -11,7 +11,7 @@ Jump to: [QWED-Tax claim verification and FY 2025-26 TDS](#qwed-tax-—-guards-v
 
 ## QWED-Tax — guards verify claims, and TDS uses the FY 2025-26 rules
 
-**Unreleased** · [GitHub PR #95](https://github.com/QWED-AI/qwed-tax/pull/95) · [Issue #75](https://github.com/QWED-AI/qwed-tax/issues/75) · [Issue #73](https://github.com/QWED-AI/qwed-tax/issues/73)
+**Unreleased** · [GitHub PR #95](https://github.com/QWED-AI/qwed-tax/pull/95) · [GitHub PR #97](https://github.com/QWED-AI/qwed-tax/pull/97) · [Issue #75](https://github.com/QWED-AI/qwed-tax/issues/75) · [Issue #73](https://github.com/QWED-AI/qwed-tax/issues/73)
 
 > `TDSGuard`, `ValuationGuard`, `PoEMGuard`, `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` returned `verified=True` for a value they computed themselves, and TDS, Valuation and PoEM turned that into `VERIFIED` with a `proof_ref`. Each guard now verifies a claim the caller passes and returns `verified=True` only when the claim equals the computed value exactly. `TDSGuard` also moves to the FY 2025-26 thresholds.
 
@@ -27,10 +27,15 @@ Jump to: [QWED-Tax claim verification and FY 2025-26 TDS](#qwed-tax-—-guards-v
 - **DTAA.** Home and treaty rates above 100% fail closed, and input errors set `error` as well as `message`.
 - **InvestmentGuard** rejects a negative or non-integer holding period. **ReciprocityGuard** requires ASCII state codes and a `bool` `same_state`.
 - **AddressGuard never returns `verified=True`.** A ZIP prefix that matches the state returns `heuristic_only: True`, and the ZIP code must be a 5-digit ZIP or ZIP+4.
+- **InputCreditGuard uses a closed category vocabulary** ([#97](https://github.com/QWED-AI/qwed-tax/pull/97)). `verify_itc_eligibility` normalises `expense_category` and looks it up in a closed list of blocked, gift and eligible categories with listed aliases. Categories outside it are `UNKNOWN_CATEGORY`: `verified: False`, `eligible_itc: "0"`, and `UNVERIFIABLE` from `to_diagnostic()`. Before, `CATERING_SERVICES` or `Motor Vehicles` passed as eligible, and `GIFTS_TO_EMPLOYEES` skipped the INR 50,000 gift ceiling. An `expense_claim` with an unrecognised category now blocks in `TaxPreFlight`.
 - **`TaxPreFlight` requires the claims.** `pay_invoice` requires `claimed_deduction` and a convertible-note `corporate_action` requires `claimed_shares`. Both pass only on a `VERIFIED` result with a `proof_ref`. A `pay_invoice` whose claim matches is now allowed, with the deduction as an advisory. Any `investment_round` other than exactly `"convertible_note"` blocks.
 
 <Warning>
 **Callers that relied on computed results.** Before: `TDSGuard.calculate_deduction("PROFESSIONAL_FEES", 60000, 0)` returned `verified=True` and `TDSGuard.to_diagnostic()` gave `VERIFIED`, and a `pay_invoice` intent with `service_type`, `amount` and `ytd_payment` was checked. After: the same call returns `computed_only: True` and `UNVERIFIABLE`, and the intent is blocked as an incomplete claim. Pass the agent's value as the claim (`claimed_deduction="6000"`, and in `TaxPreFlight` intents `claimed_deduction` or `claimed_shares`), and treat `AddressGuard` results as a hint for manual review.
+</Warning>
+
+<Warning>
+**InputCreditGuard no longer allows unknown categories by default.** Before: a category outside the blocked list returned `verified=True` with `unverified_category: True` and `category_match: "default_allow"`. After: it returns `verified=False` with outcome `UNKNOWN_CATEGORY`, and `to_diagnostic()` returns `UNVERIFIABLE`. The `unverified_category` key is gone. Pass a recognised category, such as `OFFICE_SUPPLIES` or `PROFESSIONAL_SERVICES`; see [Expense categories](/tax/guards#expense-categories).
 </Warning>
 
 See [Claimed amounts](/tax/guards#claimed-amounts), [TDSGuard](/tax/guards#tdsguard-withholding-tax) and [TDS deduction claims](/tax/integration#tds-deduction-claims).

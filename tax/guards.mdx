@@ -839,10 +839,10 @@ result = guard.verify_setoff(
 
 **Goal:** Automate GST/VAT and TDS compliance. **Logic:**
 
-- **InputCreditGuard:** Checks Section 17(5) "Blocked List".
-  - _Food/Beverages:_ Blocked.
-  - _Motor Vehicles:_ Blocked (unless transport biz).
-  - _Gift to Employee:_ Blocked only above INR 50,000. Gifts below the threshold are ITC-eligible.
+- **InputCreditGuard:** Checks the expense category against a closed vocabulary. See [Expense categories](#expense-categories).
+  - _Blocked (Section 17(5)):_ `FOOD_AND_BEVERAGE`, `CATERING`, `RESTAURANT_SERVICE`, `CLUB_MEMBERSHIP`, `HEALTH_INSURANCE`, `MOTOR_VEHICLE`, `PERSONAL_CONSUMPTION`.
+  - _Gift to employee (`GIFT_TO_EMPLOYEE`):_ Eligible up to INR 50,000, blocked above.
+  - _Eligible:_ `OFFICE_SUPPLIES`, `RAW_MATERIALS`, `PROFESSIONAL_SERVICES`, `SOFTWARE`, `ADVERTISING`, `OFFICE_RENT`.
 - **InputCreditGuard.verify_gstin_format:** Validates a GSTIN's structure **and its 15th-digit checksum** (base-36 GSTN algorithm). A string that matches the format but carries an incorrect check digit is rejected with a generic `"Invalid GSTIN checksum."` error (the correct digit is never echoed back).
 - **TDSGuard:** Verifies a claimed withholding deduction against the TDS due for the service type. See [TDSGuard (withholding tax)](#tdsguard-withholding-tax).
 
@@ -856,13 +856,40 @@ guard.verify_gstin_format("22AAAAA0000A1Z5")   # {"verified": False, "error": "I
 guard.verify_gstin_format("INVALID")           # {"verified": False, "error": "Invalid GSTIN format."}
 ```
 
-<Note>
-  Category matching for `InputCreditGuard` uses exact match (not substring). Ensure you pass the canonical category name (e.g., `FOOD_AND_BEVERAGE`, `MOTOR_VEHICLE`, `GIFT_TO_EMPLOYEE`).
-</Note>
+#### Expense categories
 
-<Note>
-  **InputCreditGuard flags default-allow categories.** ITC is "allowed unless specifically blocked" under GST law, so unknown categories still return `verified=True` — but the response now also carries `"unverified_category": True` and `audit_trace.inputs.category_match: "default_allow"`. Consumers that need to distinguish "explicitly eligible" from "allowed by default" should branch on `unverified_category` before posting the credit.
-</Note>
+`InputCreditGuard.verify_itc_eligibility(expense_category, amount, tax_paid)` verifies ITC only for categories in its closed vocabulary. It normalises `expense_category` before the lookup:
+
+- The text must be ASCII. Non-ASCII look-alikes, such as a Greek omicron in `office supplies`, never match.
+- It strips surrounding whitespace, reads `&` as `AND`, folds runs of spaces, hyphens and underscores into one `_`, and upper-cases the result. `"Food & Beverage"`, `"office-supplies"` and `" office  supplies "` all match.
+- It maps listed aliases to their category, for example `CATERING_SERVICES` to `CATERING`, `RESTAURANTS` to `RESTAURANT_SERVICE`, `LIFE_INSURANCE` to `HEALTH_INSURANCE`, `GIFTS_TO_EMPLOYEES` and `EMPLOYEE_GIFTS` to `GIFT_TO_EMPLOYEE`, `SOFTWARE_SUBSCRIPTIONS` to `SOFTWARE`, and `ADVERTISEMENTS` to `ADVERTISING`. The guard does not guess other plurals or spellings.
+
+| Category | Result |
+| --- | --- |
+| Blocked categories (`FOOD_AND_BEVERAGE`, `CATERING`, `RESTAURANT_SERVICE`, `CLUB_MEMBERSHIP`, `HEALTH_INSURANCE`, `MOTOR_VEHICLE`, `PERSONAL_CONSUMPTION`) | `verified: False`. `to_diagnostic()` returns `BLOCKED` |
+| `GIFT_TO_EMPLOYEE` | `verified: True` up to INR 50,000; `verified: False` above |
+| Eligible categories (`OFFICE_SUPPLIES`, `RAW_MATERIALS`, `PROFESSIONAL_SERVICES`, `SOFTWARE`, `ADVERTISING`, `OFFICE_RENT`) | `verified: True`, with `category_match: "eligible_category"` and the note `"Expense is in an eligible category for Input Tax Credit."` |
+| Anything else, including non-strings | `verified: False`, `eligible_itc: "0"`, audit trace rule `ITC_UNKNOWN_CATEGORY` with outcome `UNKNOWN_CATEGORY`. `to_diagnostic()` returns `UNVERIFIABLE` |
+
+Any text that contains `PERSONAL` blocks as personal consumption, whether or not the rest of the category is recognised.
+
+The guard classifies the category before it parses `amount` and `tax_paid`, so an unknown category with malformed amounts is still `UNKNOWN_CATEGORY`. In `TaxPreFlight`, an `expense_claim` with an unrecognised category blocks.
+
+```python
+from qwed_tax.guards.indirect_tax_guard import InputCreditGuard
+
+guard = InputCreditGuard()
+
+guard.verify_itc_eligibility("Software Subscription", "1000", "180")
+# {"verified": True, "eligible_itc": "180", ...}
+
+result = guard.verify_itc_eligibility("travel", "1000", "180")
+# {"verified": False, "eligible_itc": "0",
+#  "reason": "Expense category is not in the guard's vocabulary, so ITC eligibility cannot be verified. Use a recognised category.",
+#  "audit_trace": {"rule_id": "ITC_UNKNOWN_CATEGORY", "outcome": "UNKNOWN_CATEGORY", ...}}
+InputCreditGuard.to_diagnostic(result).status
+# TaxDiagnosticStatus.UNVERIFIABLE
+```
 
 ### TDSGuard (withholding tax)
 
