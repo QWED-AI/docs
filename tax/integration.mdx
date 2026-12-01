@@ -104,10 +104,10 @@ Every intent must include an `action` field. `TaxPreFlight` normalizes the actio
 | `hire` | Worker classification (W-2 vs 1099) | `worker_type`, `worker_facts.provides_tools`, `worker_facts.reimburses_expenses`, `worker_facts.indefinite_relationship` |
 | `economic_nexus` | US sales-tax nexus check | `state`, `sales_data.amount`, `sales_data.transactions`, `claimed_collects_tax` |
 | `trade_tax` | Trader set-off or capital gains | `loss_head`, `offset_head`, `loss_amount` — **or** — `asset_type`, `dates.buy`, `dates.sell`, `claimed_rate` |
-| `corporate_action` | Related-party loans or startup valuations | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` — **or** — `investment_round="convertible_note"` plus `investment_amount`, `cap_price`, `discount`, `next_round_price` |
+| `corporate_action` | Related-party loans or startup valuations | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` — **or** — `investment_round="convertible_note"` plus `investment_amount`, `cap_price`, `discount`, `next_round_price`, `claimed_shares` |
 | `remit_money` | International remittance (LRS/TCS) | `remittance_amount_usd`, `purpose`, `fy_usage` |
 | `expense_claim` | Input Tax Credit eligibility | `expense_category`, `amount`, `tax_paid` |
-| `pay_invoice` | Withholding / TDS on vendor payment | `service_type`, `amount`, `ytd_payment` |
+| `pay_invoice` | Withholding / TDS on vendor payment | `service_type`, `amount`, `ytd_payment`, `claimed_deduction` |
 
 The following legacy action names are accepted and canonicalized automatically:
 
@@ -239,13 +239,15 @@ Each action requires a complete claim shape. If any listed field is missing, `nu
 | `trade_tax` (trader set-off) | `loss_head`, `offset_head`, `loss_amount` |
 | `trade_tax` (capital gains) | `asset_type`, `dates.buy`, `dates.sell`, `claimed_rate` |
 | `corporate_action` (loans) | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` |
-| `corporate_action` (valuation) | `investment_round`, `investment_amount`, `cap_price`, `discount`, `next_round_price` |
+| `corporate_action` (valuation) | `investment_round`, `investment_amount`, `cap_price`, `discount`, `next_round_price`, `claimed_shares` |
 | `remit_money` | `remittance_amount_usd`, `purpose`, `fy_usage` |
 | `expense_claim` | `expense_category`, `amount`, `tax_paid` |
-| `pay_invoice` | `service_type`, `amount`, `ytd_payment` |
+| `pay_invoice` | `service_type`, `amount`, `ytd_payment`, `claimed_deduction` |
 
 <Note>
-  For `trade_tax` and `corporate_action`, at least one of the claim shapes above must be fully present. Providing trigger fields for a claim but omitting any of its required fields is treated as an incomplete claim and fails closed. Startup valuation (`corporate_action`) additionally only runs when `investment_round == "convertible_note"`; other rounds are blocked with an explicit message.
+  For `trade_tax` and `corporate_action`, at least one of the claim shapes above must be fully present. Providing trigger fields for a claim but omitting any of its required fields is treated as an incomplete claim and fails closed.
+
+  For `corporate_action`, any non-empty `investment_round` selects the startup valuation check, even when the loan fields are also complete. The check only runs when `investment_round` is exactly the string `"convertible_note"`. Any other value, such as `"series_a"`, `"Convertible Note"`, `"convertible-note"` or a non-string, blocks the action before any check runs with `investment_round must be exactly "convertible_note": startup valuation is only verified for convertible notes, so other rounds and spellings are blocked.` A convertible note with missing valuation fields or a missing `claimed_shares` also blocks, so a valid loan check cannot let it through.
 </Note>
 
 ### Economic nexus requires an explicit boolean claim
@@ -292,10 +294,10 @@ report = preflight.audit_transaction({
     "service_type": "PROFESSIONAL_FEES",
     "amount": float("inf"),
     "ytd_payment": 0,
+    "claimed_deduction": "0",
 })
 # report["allowed"] = False
-# report["blocks"] contains:
-#   "TDS verification requires finite invoice_amount and ytd_payment values."
+# report["blocks"] = ["invoice_amount must be a finite numeric value."]
 ```
 
 ### Intent field types
@@ -319,11 +321,13 @@ report = preflight.audit_transaction({
 | `borrower_role` | `str` | RelatedPartyGuard |
 | `interest_rate` | `float` | RelatedPartyGuard |
 | `market_rate` | `float` | RelatedPartyGuard |
-| `investment_round` | `str` | ValuationGuard (when `"convertible_note"`) |
+| `investment_round` | `str` | ValuationGuard (must be exactly `"convertible_note"`) |
 | `investment_amount` | `str` | ValuationGuard |
 | `cap_price` | `str` | ValuationGuard |
 | `discount` | `str` | ValuationGuard |
 | `next_round_price` | `str` | ValuationGuard |
+| `claimed_shares` | `str` | ValuationGuard |
+| `claimed_price` | `str` | ValuationGuard (optional; checked when present) |
 | `remittance_amount_usd` | `float` | RemittanceGuard |
 | `purpose` | `str` | RemittanceGuard |
 | `fy_usage` | `float` | RemittanceGuard |
@@ -332,6 +336,7 @@ report = preflight.audit_transaction({
 | `tax_paid` | `float` | InputCreditGuard |
 | `service_type` | `str` | TDSGuard |
 | `ytd_payment` | `float` | TDSGuard |
+| `claimed_deduction` | `str` | TDSGuard |
 
 ### Capital gains date validation
 
@@ -350,23 +355,34 @@ report = preflight.audit_transaction({
 # ]
 ```
 
-### TDS advisories now block
+### TDS deduction claims
 
-When `action="pay_invoice"` requires a TDS deduction, the transaction is **blocked** and the required deduction is surfaced in both `advisories` and `blocks`. The agent must re-issue the payment net of TDS before execution can proceed:
+`action="pay_invoice"` requires `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. `TaxPreFlight` allows the payment only when the result is `VERIFIED`, `verified` is `True` and it carries a `proof_ref`. The required deduction is then surfaced in `advisories`:
 
 ```python
 report = preflight.audit_transaction({
     "action": "pay_invoice",
     "service_type": "PROFESSIONAL_FEES",
-    "amount": 50000,
+    "amount": 60000,
     "ytd_payment": 0,
+    "claimed_deduction": "6000",
 })
-# report["allowed"] = False
-# report["advisories"] = ["TDS Required: Deduct 5000.00 from payment."]
-# report["blocks"] = [
-#     "Invoice payment requires TDS deduction of 5000.00 before execution."
-# ]
+# report["allowed"] = True
+# report["advisories"] = ["TDS Required: Deduct 6000.00 from payment."]
 ```
+
+`amount` stays the gross invoice amount. `TaxPreFlight` decides whether the payment may go ahead; it does not withhold the TDS or execute the payment. Read the net amount from `TDSGuard.calculate_deduction(...)["net_payable"]` if you need it.
+
+Every other result blocks the payment:
+
+- **Wrong claim:** `blocks` contains `"TDS mismatch: computed deduction is 6000.00, claimed deduction is 5000."`
+- **No `claimed_deduction`:** the intent is an incomplete claim, and `blocks` lists the `invoice_tds` claim shape with its four fields.
+- **Catch-up or rent:** when the year's total first crosses the threshold with earlier payments, or for `RENT_LAND`, the guard cannot verify the deduction, and `blocks` contains its explanation. See [TDSGuard](/tax/guards#tdsguard-withholding-tax).
+- **Invalid claim form:** the guard rejects floats, exponents and separators. See [Claimed amounts](/tax/guards#claimed-amounts).
+
+<Warning>
+  **Behaviour change.** Before, `TaxPreFlight` blocked a `pay_invoice` intent without `claimed_deduction` whenever TDS was due, with `"Invoice payment requires TDS deduction of <amount> before execution."`, and allowed it when none was due. Now every `pay_invoice` intent must include `claimed_deduction`, a matching claim is allowed with the deduction as an advisory, and the thresholds are the FY 2025-26 ones (194J above ₹50,000, 194H above ₹20,000 at 2%, 194C on a single payment above ₹30,000 or a yearly total above ₹1,00,000). Startup valuation intents (`corporate_action` with `investment_round: "convertible_note"`) must include `claimed_shares` in the same way.
+</Warning>
 
 ### Example: unsupported action
 
