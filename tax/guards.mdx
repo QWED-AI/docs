@@ -955,10 +955,44 @@ The guards reject floats, booleans, signs, exponents (`"6e3"`), separators (`"6_
 
 **Goal:** Corporate Governance (Sec 185/Valuation). **Logic:**
 
-- **RelatedPartyGuard:** Prohibits loans to Directors/Relatives/Holding-Co-Directors unless specific exemptions apply. Also enforces interest rate benchmarking under Section 186.
+- **RelatedPartyGuard:** Blocks loans to borrowers whose role names a director, partner, board or relative (Section 185), and accepts only a closed list of other roles. Also enforces interest rate benchmarking under Section 186.
 - **ValuationGuard:** Verifies a claimed Convertible Note conversion price or share count against the price it computes (`min(Cap, Discount)`).
 
-**Prohibited borrower roles:** `DIRECTOR`, `DIRECTOR_RELATIVE`, `PARTNER`, `PARTNER_OF_DIRECTOR`, `HOLDING_COMPANY_DIRECTOR`.
+#### RelatedPartyGuard.verify_loan_compliance
+
+`verify_loan_compliance(lender_type, borrower_role, interest_rate, market_rate)` classifies `borrower_role` before it parses the rates, so a Section 185 or unknown role is reported as such even when a rate is malformed.
+
+1. **Section 185 screen.** A role that contains `DIRECTOR`, `PARTNER`, `BOARD` or `RELATIVE` anywhere returns `verified: False` with `risk: "SECTION_185_VIOLATION"`. The match is a deliberate substring check on the upper-cased text, after the guard drops zero-width format characters and applies NFKC folding. So `"board member"`, `"BOARDMEMBER"`, `"partnership firm"`, `"director's son"` and `"Director/Partner"` all block. The message names the matched marker instead of repeating the role text.
+2. **Closed vocabulary.** Only these roles pass the screen (any case; surrounding whitespace ignored; spaces, hyphens and underscores fold to `_`):
+
+   | Role | Accepted forms |
+   | --- | --- |
+   | `EMPLOYEE` | `employee`, `employees` |
+   | `WHOLLY_OWNED_SUBSIDIARY` | `wholly owned subsidiary`, `wholly owned subsidiaries`, `wholly owned subsidiary company` |
+   | `THIRD_PARTY` | `third party`, `third parties`, `unrelated party`, `unrelated parties` |
+   | Unrelated company | `unrelated company`, `unrelated companies` |
+
+   Any other role returns `verified: False` with `risk: "UNKNOWN_BORROWER_ROLE"`. This includes a plain `"subsidiary"` or `"subsidiary company"`, a non-string, non-ASCII text, and text with other punctuation. Section 185(3)(c) exempts only a holding company's loan to its wholly owned subsidiary, so the guard does not accept a subsidiary that is not wholly owned. The guard does not check that the lender is the holding company.
+3. **Section 186 rate check.** For an accepted role, the guard parses both rates and benchmarks `interest_rate` against `market_rate`. A rate that does not parse, or one outside the supported numeric range, returns `risk: "INVALID_RATE_INPUT"` with a message naming the field.
+
+A loan that passes returns the canonical role:
+
+```python
+from qwed_tax.guards.related_party_guard import RelatedPartyGuard
+
+guard = RelatedPartyGuard()
+
+guard.verify_loan_compliance("company", "employee", "8.5", "8.0")
+# {"verified": True, "note": "Loan compliance verified.", "borrower_role": "EMPLOYEE"}
+
+guard.verify_loan_compliance("company", "board member", "8.5", "8.0")
+# {"verified": False, "risk": "SECTION_185_VIOLATION", "message": "..."}
+
+guard.verify_loan_compliance("company", "consultant", "8.5", "8.0")
+# {"verified": False, "risk": "UNKNOWN_BORROWER_ROLE", "message": "..."}
+```
+
+`TaxPreFlight` passes `corporate_action` loan intents to this guard and adds its `message` to `blocks` when the loan does not verify.
 
 #### ValuationGuard.verify_conversion
 
