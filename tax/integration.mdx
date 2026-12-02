@@ -286,7 +286,7 @@ See [NexusGuard](/tax/guards#nexusguard-economic-nexus) for the underlying `chec
 
 ### Numeric inputs must be finite
 
-Guards that work with money — `RemittanceGuard` and `TDSGuard` — reject non-numeric, `NaN`, and infinite values. The surrounding `audit_transaction` call surfaces these as block reasons so an upstream LLM cannot smuggle through a malformed number.
+Guards that work with numbers reject non-numeric, `NaN`, and infinite values, and values with more than 1,000 digits either side of the decimal point. See [Numeric input range](/tax/guards#numeric-input-range). The surrounding `audit_transaction` call surfaces these as block reasons so an upstream LLM cannot smuggle through a malformed number.
 
 ```python
 report = preflight.audit_transaction({

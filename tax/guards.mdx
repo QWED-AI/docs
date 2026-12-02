@@ -571,6 +571,8 @@ result = guard.verify_flat_tax_rate(
 # TaxResult(verified=True, message="VDA Tax correct (30% of 100000)")
 ```
 
+`verify_set_off` matches `losses` keys without regard to case, surrounding spaces, zero-width or other format characters, or full-width forms (NFKC), so a `"vda"` or `" VDA "` loss is blocked under Section 115BBH too. A key that is not a string, is empty, or is longer than 256 characters fails closed with an `INVALID_INPUT` trace. On the `NO_VDA_LOSS_SETOFF` trace, `losses` is a sorted list of `[head, amount]` pairs rather than a dict.
+
 <Note>
   **Negative VDA income is a loss, not "no income".** `verify_flat_tax_rate` distinguishes three cases:
 
@@ -967,6 +969,19 @@ The `audit_trace` inputs record the invoice and year-to-date amounts, the applie
 - A finite `Decimal`
 
 The guards reject floats, booleans, signs, exponents (`"6e3"`), separators (`"6_000"`, `"6,000"`), whitespace and non-ASCII digits. Claims must be non-negative, with at most 1,000 digits either side of the decimal point. A rejected claim returns `verified: False` with the error `"Invalid <field>. Expected a non-negative plain decimal string such as \"1000.50\", an int or a Decimal (no float, boolean, sign, exponent, separators or whitespace)."`, and the `audit_trace` outcome is `INVALID_CLAIM` on guards that emit a trace. Equal values match however you write them: `"6000"`, `"6000.00"` and `Decimal("6E+3")` all verify against a computed `6000.00`.
+
+### Numeric input range
+
+Besides `TDSGuard`, `ValuationGuard`, `DTAAGuard`, `InputCreditGuard` and `RemittanceGuard.verify_lrs_limit`, these guards accept only finite numbers with at most 1,000 digits either side of the decimal point:
+
+- `GSTGuard.verify_gst_split`, `SpeculationGuard.verify_setoff` and `TransferPricingGuard.verify_arms_length_price` (risk `INVALID_NUMERIC_INPUT`)
+- `NexusGuard.check_nexus_liability` (`ytd_sales` and `transaction_count`)
+- `CryptoTaxGuard.verify_set_off` (each loss amount) and `verify_flat_tax_rate`, with an `INVALID_INPUT` trace for a rejected loss
+- `DepositRateGuard.verify_fd_rate`
+- `PayrollGuard.verify_gross_to_net` (every `PayrollEntry` amount) and `verify_fica_tax`
+- `WithholdingGuard`, for `tax_liability_last_year`, before the Z3 solver runs
+
+An out-of-range value returns `verified: False` with `"<field> is outside the supported numeric range."`, and a non-numeric or non-finite value returns the parse reason. Arithmetic that would round fails closed with `"Inputs cannot be computed exactly: the result would be rounded or is out of range."` Trailing zeros are still accepted, so a value padded to 1,000 decimal places verifies. Payroll gross-to-net no longer verifies a one-cent discrepancy beyond 28 digits. `CryptoTaxGuard`, `DepositRateGuard` and `verify_fica_tax` parse their inputs, so `NaN` or text such as `"7.5"` no longer raises an exception. `RemittanceGuard.calculate_tcs` raises `ValueError` for an out-of-range amount.
 
 ### CorporateGuard (Loans and valuation)
 
