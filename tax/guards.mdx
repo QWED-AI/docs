@@ -57,7 +57,7 @@ Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `deve
 
 ### Calling `to_diagnostic()`
 
-`TDSGuard`, `ValuationGuard`, `PoEMGuard`, `InputCreditGuard`, and `GSTGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
+`TDSGuard`, `ValuationGuard`, `PoEMGuard`, `InputCreditGuard`, `GSTGuard`, and `RemittanceGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
 
 ```python
 from qwed_tax.guards.tds_guard import TDSGuard
@@ -142,7 +142,7 @@ diag = TaxDiagnosticResult.blocked(
 
 ### Migration status
 
-`to_diagnostic()` is available on **TDSGuard**, **ValuationGuard**, **PoEMGuard**, **InputCreditGuard**, and **GSTGuard**, among others. `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` have no `to_diagnostic()` method. Read their `verified` and `computed_only` fields instead.
+`to_diagnostic()` is available on **TDSGuard**, **ValuationGuard**, **PoEMGuard**, **InputCreditGuard**, **GSTGuard**, and **RemittanceGuard**, among others. `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` have no `to_diagnostic()` method. Read their `verified` and `computed_only` fields instead.
 
 ## United States (IRS)
 
@@ -1244,10 +1244,46 @@ Without `claimed_residency`, the result carries the determined `residency` with 
 **Goal:** Prevent forex violations. **Logic:**
 
 - **LRS Limit:** Enforces \$250,000 annual limit per PAN.
-- **Prohibited List:** Blocks Gambling, Lottery, Racing, and **Margin Trading**.
+- **Prohibited purposes:** Blocks gambling, betting, lottery, racing, sweepstakes, margin trading and similar purposes (FEMA Schedule I and LRS). See [Purpose screen](#purpose-screen).
 - **TCS Logic:** Applies 20% tax for generic remittance, 5% for Education/Medical. Education with loan funding is 0.5%. Threshold exemption of INR 7,00,000.
 
 `verify_lrs_limit` accepts `Decimal`, `str`, `int`, or `float` for `amount_usd` and `financial_year_usage`. Non-numeric, non-finite, or boolean inputs fail closed with `{"verified": False, "error": "BLOCKED: ..."}`. Negative values for either parameter are also rejected (`"BLOCKED: Remittance amount must be non-negative."` / `"BLOCKED: Financial year usage must be non-negative."`) so a negative usage can't push a real transaction back under the \$250,000 LRS cap. `calculate_tcs` returns a `Decimal` and raises `ValueError` on invalid numeric input.
+
+#### Purpose screen
+
+**Prohibited purposes.** `verify_lrs_limit` matches prohibited purposes as whole words or phrases, so `"EMBRACING"` and `"TERRACING"` do not read as `"RACING"`. The screen covers, among others:
+
+- the words gambling, betting, wager, casino, lottery and lotto, racing, sweepstakes, poker, roulette and jackpot, with their listed inflections (`better` is not one of them);
+- the phrases margin trading, margin calls, forex trading, horse race, football pools, banned or proscribed magazines, online gaming, money gaming and gaming winnings;
+- glued forms such as `MARGINTRADING` and `SPORTSBETTING`.
+
+`gaming` on its own is not prohibited, since it also covers video games; it fails closed as `UNKNOWN_PURPOSE`. Format characters (a zero-width space or word joiner) and full-width letters cannot hide a prohibited word.
+
+**Purpose codes.** `verify_lrs_limit` verifies only a recognised purpose code, written in plain ASCII. It ignores case, drops leading and trailing whitespace, hyphens and underscores, and reads runs of them inside the text as one underscore, so `Medical-Treatment` matches `medical_treatment`. Run-together forms such as `medicaltreatment`, and any non-ASCII character (including a no-break space), make the purpose unrecognised. RBI purpose codes such as `S1107` are not accepted.
+
+| Purpose code | Accepted aliases |
+| --- | --- |
+| `education` | `study`, `studies`, `study_abroad`, `studies_abroad`, `tuition` |
+| `medical_treatment` | `medical`, `medical_expenses` |
+| `travel` | `private_visit`, `tourism` |
+| `business_travel` | `business_trip` |
+| `tour_package` | `overseas_tour_package` |
+| `maintenance_of_relatives` | `family_maintenance` |
+| `investment` | `overseas_investment`, `equity_investment`, `debt_investment`, `mutual_funds` |
+| `property_purchase` | `purchase_of_property`, `immovable_property` |
+| `gift`, `donation`, `emigration`, `employment` | None |
+
+**Check order.** The first check that fails decides the result:
+
+1. A malformed amount or usage (`INVALID_INPUT`), or a negative one (`NEGATIVE_AMOUNT`, `NEGATIVE_USAGE`): `BLOCKED`.
+2. A purpose that names a prohibited one anywhere in the text, such as `lottery tickets` or `education and lottery`: outcome `PROHIBITED` under FEMA Schedule I, `BLOCKED`.
+3. Any other purpose that is not a recognised code, including free text: `UNKNOWN_PURPOSE`, `verified: False`. `RemittanceGuard.to_diagnostic()` returns `UNVERIFIABLE`, although the `error` string still starts with `BLOCKED:`.
+4. An amount or usage with more than 1,000 digits either side of the decimal point: `OUT_OF_RANGE`, `BLOCKED`.
+5. The \$250,000 limit, in exact arithmetic: `INEXACT` (the sum would lose a nonzero digit) or `LIMIT_EXCEEDED`, `BLOCKED`. Otherwise `WITHIN_LIMIT`, verified.
+
+`WITHIN_LIMIT` and `LIMIT_EXCEEDED` results include the canonical `purpose` (for example `"EDUCATION"`) in the result and the audit trace.
+
+The purpose screen applies to `verify_lrs_limit` only. `calculate_tcs` still matches purposes by substring, as the table below describes.
 
 | Purpose | TCS rate | Notes |
 | --- | --- | --- |
