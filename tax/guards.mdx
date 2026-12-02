@@ -1188,7 +1188,8 @@ result = guard.determine_residency(
     employees_outside_india=20,     # 20% — fails ABOI
     payroll_total=1000000,
     payroll_outside_india=200000,   # 20% — fails ABOI
-    key_management_location="India",
+    key_management_location="Mumbai",
+    key_management_in_india=True,
     claimed_residency="RESIDENT",
 )
 # {"verified": True, "residency": "RESIDENT", "is_aboi": False, "claimed_residency": "RESIDENT",
@@ -1197,9 +1198,11 @@ result = guard.determine_residency(
 #  "audit_trace": {"rule_id": "POEM_CBDT_6_2017", "outcome": "RESIDENCY_DETERMINED", ...}}
 ```
 
+With the same figures, `key_management_location="Singapore"`, `key_management_in_india=False` and `claimed_residency="NON_RESIDENT"` verify `NON_RESIDENT` with the reason `"Fails ABOI test BUT Key Management is Outside India."`
+
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `company_name` | `str` | Yes | Name of the company |
+| `company_name` | `str` | Yes | Name of the company. Must be text |
 | `is_foreign_incorp` | `bool` | Yes | Whether incorporated outside India. Must be a real `bool`. When `False`, the residency is `RESIDENT` (incorporated in India) |
 | `turnover_total` | `Decimal \| str \| int \| float` | Yes | Total turnover. Validated for input shape; not used in the ABOI ratio |
 | `turnover_outside_india` | `Decimal \| str \| int \| float` | Yes | Turnover outside India. Validated for input shape; not used in the ABOI ratio |
@@ -1209,14 +1212,22 @@ result = guard.determine_residency(
 | `employees_outside_india` | `int` | Yes | Employees outside India. Must be a non-negative `int` and ≤ `employees_total` |
 | `payroll_total` | `Decimal \| str \| int \| float` | Yes | Total payroll expense. Must be non-negative |
 | `payroll_outside_india` | `Decimal \| str \| int \| float` | Yes | Payroll expense outside India. Must be non-negative and ≤ `payroll_total` |
-| `key_management_location` | `str` | Yes | Country where key management decisions are made. Read only when the company fails ABOI |
+| `key_management_location` | `str` | No | Free-text location of key management. Default `None`. The guard reads only exactly `"India"` from it |
+| `key_management_in_india` | `bool` | No (keyword-only) | Whether key management sits in India. Default `None`. Needed when a foreign company fails ABOI, unless `key_management_location` is exactly `"India"` |
 | `claimed_residency` | `str` | No | The residency the agent claims: `RESIDENT` or `NON_RESIDENT` |
 
-**`key_management_location`:** `"India"` (any case, surrounding whitespace ignored) places management in India. Any other country name, such as `"Singapore"`, places it outside India. Text that refers to India in another form is ambiguous and fails closed: `"Mumbai, India"`, `"INDIA."`, `"Bharat"`, `"I.N.D.I.A"`, the ISO codes `"IN"` and `"IND"` as a word (`"IN-MH"`), and any non-ASCII text.
+**Key management location.** `key_management_in_india` decides where key management sits. From `key_management_location`, the guard reads only exactly `"India"` in ASCII (any case, with surrounding spaces, tabs or line breaks). A no-break space or any other non-ASCII character makes the text unreadable without the flag. No free text can establish that key management is outside India.
 
-<Warning>
-  **City names are not recognised.** The guard does not know which cities are in India, so `"Mumbai"` or `"New Delhi"` on its own reads as outside India and gives `NON_RESIDENT`. Pass the country name, not a city.
-</Warning>
+The guard needs this fact only for a foreign company that fails ABOI. There, any other text without the flag fails closed with `residency: "UNVERIFIABLE"` and the reason `"Provide key_management_in_india (true or false). key_management_location is free text; only "India" is read from it, and no other text can establish that key management is outside India."` Domestic companies and companies that pass ABOI need no location.
+
+These inputs fail closed on every path, domestic and ABOI included:
+
+- `key_management_in_india` that is not a `bool`: `"key_management_in_india must be a boolean."`
+- `key_management_location` that is not text: `"key_management_location must be text, or omitted."`
+- `key_management_in_india=False` with text that names India: `"key_management_in_india is false, but key_management_location names India."` Text names India when India or Bharat appears as a whole token, even spaced or punctuated (`"Mumbai, India"`, `"I.N.D.I.A"`, `"I N D I A"`). It also names India when the whole text is `IN`, `IND` or `356`, or when the text or one part of it is an India ISO 3166-2 code such as `"Pune, IN-MH"`. `"Indiana"` and `"Key managers in Singapore"` do not name India.
+- `company_name` that is not text: `"company_name must be text."`
+
+The audit trace binds `key_management_location` and `key_management_in_india` on the `RESIDENCY_DETERMINED` and `DOMESTIC_COMPANY` outcomes, so the `proof_ref` covers them. The `INPUT_VALIDATION_FAILED` trace for a location or flag error records the sanitised values, with a non-text location recorded as `null`.
 
 **Response fields:**
 
@@ -1225,7 +1236,7 @@ The `metrics` object returns each ratio as a stable plain-string Decimal rounded
 Without `claimed_residency`, the result carries the determined `residency` with `computed_only: True` and `verified: False`, and `to_diagnostic()` maps it to `UNVERIFIABLE`. A claim that differs returns `verified: False` with `"Residency mismatch: determined <residency>, claimed <claim>."`. A claim outside the two values returns `"Invalid claimed_residency. Expected RESIDENT or NON_RESIDENT."`
 
 <Note>
-  The guard **fails closed** with `{"verified": False, "residency": "UNVERIFIABLE", "reason": "..."}` when any numeric input is non-numeric, non-finite, boolean, or negative, when `is_foreign_incorp` is not a `bool` or an employee count is not an `int`, when an "outside India" component exceeds its total (assets, employees, or payroll), or when `key_management_location` is ambiguous.
+  The guard **fails closed** with `{"verified": False, "residency": "UNVERIFIABLE", "reason": "..."}` when any numeric input is non-numeric, non-finite, boolean, or negative, when `is_foreign_incorp` is not a `bool` or an employee count is not an `int`, when an "outside India" component exceeds its total (assets, employees, or payroll), when `company_name` is not text, when a key-management input is invalid or conflicting, or when a foreign company fails ABOI and neither `key_management_in_india` nor exactly `"India"` says where key management sits.
 </Note>
 
 ### RemittanceGuard (FEMA/LRS)
