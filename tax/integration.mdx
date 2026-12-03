@@ -333,7 +333,7 @@ report = preflight.audit_transaction({
 | `fy_usage` | `float` | RemittanceGuard |
 | `expense_category` | `str` | InputCreditGuard |
 | `amount` | `float` | InputCreditGuard, TDSGuard |
-| `tax_paid` | `float` | InputCreditGuard |
+| `tax_paid` | `float` | InputCreditGuard (at most 40% of `amount`, the taxable value excluding GST, plus paise rounding) |
 | `service_type` | `str` | TDSGuard |
 | `ytd_payment` | `float` | TDSGuard |
 | `claimed_deduction` | `str` | TDSGuard |
@@ -622,5 +622,5 @@ TaxPreFlight.audit({
 </Note>
 
 <Note>
-  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), and negative `amount` or `transactions` values all fail closed with a structured block reason instead of reading as "below threshold".
+  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), negative `amount` or `transactions` values, and a fractional `transactions` count all fail closed with a structured block reason instead of reading as "below threshold".
 </Note>

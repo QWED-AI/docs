@@ -25,7 +25,7 @@ Several guards attach a structured, machine-readable `audit_trace` to their verd
 }
 ```
 
-Guards currently emitting `audit_trace` include **InputCreditGuard** (ITC), **TDSGuard** (Sec 194J/194C/194H/194I), and **GSTGuard** (RCM). Rule identifiers and statute strings are centralized in `qwed_tax/audit.py`.
+Guards currently emitting `audit_trace` include **InputCreditGuard** (ITC), **TDSGuard** (Sec 194J/194C/194H/194I), and **GSTGuard** (RCM and the CGST/SGST/IGST split). Rule identifiers and statute strings are centralized in `qwed_tax/audit.py`.
 
 ## Structured diagnostics (`TaxDiagnosticResult`)
 
@@ -310,7 +310,7 @@ if not result["verified"]:
 | --- | --- | --- | --- |
 | `state` | `str` | Yes | Two-letter state code. Must be in the threshold table |
 | `ytd_sales` | `Decimal \| str \| int \| float` | Yes | Year-to-date sales into the state. Must parse as a finite Decimal |
-| `transaction_count` | `int` | Yes | Year-to-date transaction count into the state |
+| `transaction_count` | `int` | Yes | Year-to-date transaction count into the state. Must be a whole number: an integral float such as `200.0` counts as 200, and a fractional count fails closed with `"transaction_count must be a whole number."` |
 | `llm_decision` | `str` | No | **Deprecated.** Retained for positional compatibility only — no longer interpreted |
 | `claimed_collects_tax` | `bool` | No (keyword-only) | The explicit claim to verify: `True` if the AI says tax must be collected, `False` if not. Omitting it yields a computed-only, non-verified result |
 
@@ -340,7 +340,7 @@ if not result["verified"]:
 </Note>
 
 <Note>
-  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, and non-finite or negative sales inputs are rejected before threshold math. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
+  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
 </Note>
 
 ### PayrollGuard (FICA limits)
@@ -584,7 +584,7 @@ result = guard.verify_flat_tax_rate(
 </Note>
 
 <Note>
-  **Comparison is exact at the paise (1/100) level.** Both `expected_tax` (`vda_income * 0.30`) and `claimed_tax` are quantized to two decimal places using `ROUND_HALF_UP` before an exact `==` comparison. A 1-paise deviation now returns `verified=False`. There is no `Decimal("0.1")` rounding tolerance — callers must round their claim to two decimal places with `ROUND_HALF_UP` to match.
+  **The claim is compared exactly, without rounding.** The guard rounds the expected tax (`vda_income * 0.30`) half up to the paisa, then compares `claimed_tax` with it exactly. The claim itself is never rounded, so `300.004` does not match `300.00`. Trailing zeros keep their value, so `300.0` matches `300.00`. A mismatch whose claim has digits below one paisa adds `"The claim has digits below one paisa; claims are compared exactly at paise, not rounded."` to the message. Round your claim to the paisa, half up, before you send it.
 </Note>
 
 
@@ -664,7 +664,11 @@ result = guard.verify_rcm_applicability(
 - **Intra-state** (supplier state == place of supply): `CGST = SGST = value × rate / 200`, and `IGST` must be `0`.
 - **Inter-state** (supplier state != place of supply): `IGST = value × rate / 100`, and `CGST`/`SGST` must be `0`.
 
-A small rounding tolerance (2 paise) applies only to tax-carrying legs (CGST/SGST for intra-state supplies, IGST for inter-state supplies). Legs that must be exactly zero (the wrong tax type for the supply) get **no** tolerance, so even a tiny wrong-type amount is rejected. Negative claimed amounts fail closed.
+Each leg is the exact split rounded to the nearest paisa, half up, and each claim must equal it exactly. There is no tolerance, so `90.02` / `90.02` on 180 of tax does not verify, and CGST and SGST must be equal. Negative claimed amounts fail closed.
+
+`gst_rate` is in percent. The guard does not check it against the rate notified for the supply, but a rate above 40, the statutory maximum (IGST Act, Section 5(1)), fails closed with `"gst_rate must not exceed 40 (percent), the statutory maximum GST rate."` A `supplier_state` or `place_of_supply` longer than 64 characters after stripping also fails closed.
+
+The result carries an `audit_trace` with rule `GST_SPLIT` and outcome `SPLIT_VERIFIED` or `SPLIT_MISMATCH`. It records the normalised states, `supply_type`, `taxable_value`, `gst_rate`, the exact, expected and claimed legs, and the rounding policy.
 
 ```python
 from qwed_tax.jurisdictions.india.guards.gst_guard import GSTGuard
@@ -682,7 +686,8 @@ result = guard.verify_gst_split(
     claimed_igst=0,
 )
 # {"verified": True, "supply_type": "INTRA_STATE",
-#  "expected": {"cgst": "90", "sgst": "90", "igst": "0"}, ...}
+#  "expected": {"cgst": "90.00", "sgst": "90.00", "igst": "0.00"},
+#  "audit_trace": {"rule_id": "GST_SPLIT", "outcome": "SPLIT_VERIFIED", ...}, ...}
 ```
 
 | Parameter | Type | Required | Description |
@@ -690,7 +695,7 @@ result = guard.verify_gst_split(
 | `supplier_state` | `str` | Yes | Supplier's state code |
 | `place_of_supply` | `str` | Yes | Place-of-supply state code (case-insensitive) |
 | `taxable_value` | `Decimal \| str \| int \| float` | Yes | Taxable value. Must be finite and non-negative |
-| `gst_rate` | `Decimal \| str \| int \| float` | Yes | GST rate as a percentage. Must be finite and non-negative |
+| `gst_rate` | `Decimal \| str \| int \| float` | Yes | GST rate as a percentage. Must be finite, non-negative and at most 40 |
 | `claimed_cgst` | `Decimal \| str \| int \| float` | Yes | Claimed CGST. Must be non-negative |
 | `claimed_sgst` | `Decimal \| str \| int \| float` | Yes | Claimed SGST. Must be non-negative |
 | `claimed_igst` | `Decimal \| str \| int \| float` | Yes | Claimed IGST. Must be non-negative |
@@ -829,6 +834,10 @@ result = guard.verify_setoff(
 | Debt fund | Always STCG (post-Apr 2023) | — | Slab rate |
 
 <Note>
+  **Claimed rates are compared as numbers.** `verify_tax_rate` strips one trailing `%` and compares `claimed_rate` as a `Decimal`, so `"12.50"`, `"12.5%"` and `"1.25E+1"` all verify against 12.5. `"%12.5"` and `"12.5%%"` fail with `"Invalid claimed rate for <key>: ..."` and outcome `INVALID_RATE`. Numeric claims are accepted, and a non-string `asset_type` or `term` falls to the no-rate path instead of raising.
+</Note>
+
+<Note>
   **`debt_fund` always classifies as STCG.** `determine_term` returns `"STCG"` for `asset_type="debt_fund"` regardless of holding period, reflecting the Budget 2023 amendment. However, `verify_tax_rate` does not have a configured rate for `debt_fund_STCG` — it will return `{"verified": False, "error": "No statutory rate configured for debt_fund_STCG. Cannot verify claimed rate."}`. Callers must handle this fail-closed response and verify the slab rate against the taxpayer's bracket through a separate path.
 </Note>
 
@@ -893,6 +902,8 @@ For gift and eligible categories, the guard validates `amount` and then `tax_pai
 | More than 1,000 digits either side of the decimal point | `reason` `"<field> is outside the supported numeric range."`, audit trace rule `ITC_INVALID_AMOUNT` with outcome `OUT_OF_RANGE` |
 
 Before, a negative gift `amount` counted as "INR 50,000 or less" and verified, and a negative `tax_paid` came back as eligible credit.
+
+**Tax paid is capped at 40% of the amount.** `amount` is the taxable value, excluding GST, and `tax_paid` is the GST charged on it. A `tax_paid` above 40% of `amount`, the statutory maximum GST rate, returns `verified: False` and `eligible_itc: "0"`, with audit trace rule `ITC_TAX_ABOVE_MAXIMUM_RATE` and outcome `TAX_ABOVE_MAXIMUM_RATE`. Invoices round each leg to the paisa, so above the exact 40% the guard allows a `tax_paid` in whole paise up to the larger of IGST and CGST + SGST, each rounded half up to the paisa: `400.00` on `999.99` verifies. A sub-paise amount, or anything above that cap, is blocked. Allowed results (eligible and gift) record `amount`, `tax_paid` and `tax_cap` in the trace, with basis `WITHIN_EXACT_MAXIMUM` or `WITHIN_PAISE_ROUNDING`. Before, `amount=100` with `tax_paid=1000000` verified.
 
 ```python
 from qwed_tax.guards.indirect_tax_guard import InputCreditGuard
