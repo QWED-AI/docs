@@ -84,7 +84,7 @@ The parser accepts only the operator names in this table. Aliases such as `NE`, 
 
 ### Type rules
 
-Every variable has a sort: `Int`, `Real`, or `Bool`. An undeclared variable is an `Int`. Declare other sorts in the `variables` argument of `DSLLogicVerifier.verify_from_dsl()`, for example `variables=[{"name": "flag", "type": "Bool"}]`. On `POST /verify/logic` the query is natural language, and the translator declares the variables it emits. A `(VAR flag Bool)` form inside a larger expression does not compile. In releases after v12.0.0, the compiler's error tells you to declare the variable in the `variables` list instead.
+Every variable has a sort: `Int`, `Real`, or `Bool`. An undeclared variable is an `Int`. Declare other sorts in the `variables` argument of `DSLLogicVerifier.verify_from_dsl()`, for example `variables=[{"name": "flag", "type": "Bool"}]`. On `POST /verify/logic` the query is natural language, and the translator declares the variables it emits. A `(VAR flag Bool)` form inside a larger expression does not compile. From v13.0.0, the compiler's error tells you to declare the variable in the `variables` list instead.
 
 The compiler rejects mixed Boolean and numeric operands instead of coercing `True` to `1`. A rejected program returns `ERROR`, never `SAT` or `VERIFIED`.
 
@@ -101,7 +101,7 @@ QWED does not infer the sort of an undeclared name from a Boolean literal, becau
 
 ### Decimal literals
 
-In releases after v12.0.0, QWED reads a decimal literal from its text as the exact fraction it writes: `0.1` is 1/10, and `0.10000000000000001` is a different number. This applies to the DSL (`DSLLogicVerifier`) and to Python-style formulas passed to `LogicVerifier`. Earlier releases rounded a decimal to the nearest float first, so `prove_from_dsl` and `prove_theorem` proved `0.1 == 0.10000000000000001` and refuted `1.00000000000000001 > 1`. The earlier rounding also read `1e-400` as `0` and `1e400` as infinity.
+From v13.0.0, QWED reads a decimal literal from its text as the exact fraction it writes: `0.1` is 1/10, and `0.10000000000000001` is a different number. This applies to the DSL (`DSLLogicVerifier`) and to Python-style formulas passed to `LogicVerifier`. Earlier releases rounded a decimal to the nearest float first, so `prove_from_dsl` and `prove_theorem` proved `0.1 == 0.10000000000000001` and refuted `1.00000000000000001 > 1`. The earlier rounding also read `1e-400` as `0` and `1e400` as infinity.
 
 QWED refuses these literals instead of reading them:
 
@@ -113,7 +113,7 @@ In the DSL, a refused literal is a parse error, so `verify_from_dsl()` and `prov
 
 ### Undefined terms
 
-In releases after v12.0.0, `LogicVerifier` and the DSL compiler read each formula as true only where every term in it is defined, following Kleene's three-valued logic. Earlier releases let Z3 give `x / 0`, `x % 0` and `0 ** -1` a value. So `LogicVerifier.verify_logic()` was `VERIFIED` for `x == 0` with `1 / x == 5`, `prove_theorem` proved `x ** -1 == 0` from `x == 0`, and `prove_from_dsl` found `(EQ (POW x -1) 0)` `VALID` from `(EQ x 0)`.
+From v13.0.0, `LogicVerifier` and the DSL compiler read each formula as true only where every term in it is defined, following Kleene's three-valued logic. Earlier releases let Z3 give `x / 0`, `x % 0` and `0 ** -1` a value. So `LogicVerifier.verify_logic()` was `VERIFIED` for `x == 0` with `1 / x == 5`, `prove_theorem` proved `x ** -1 == 0` from `x == 0`, and `prove_from_dsl` found `(EQ (POW x -1) 0)` `VALID` from `(EQ x 0)`.
 
 A comparison that contains one of these terms is neither true nor false, so neither it nor its `Not` holds:
 
@@ -190,7 +190,7 @@ print(check(verifier.verify_from_dsl("(AND (GT x 10) (LT x 5))")))   # None: x c
 
 `dsl_code` is the statement decided: `(IMPLIES premises claim)`, or the claim alone when there are no premises.
 
-In releases after v12.0.0, `prove_from_dsl` compiles the premises and the claim separately, so `(IMPLIES premises claim)` is an entailment: the claim must be definitely true wherever the premises are (see [Undefined terms](#undefined-terms)). These inputs also stop the proof:
+From v13.0.0, `prove_from_dsl` compiles the premises and the claim separately, so `(IMPLIES premises claim)` is an entailment: the claim must be definitely true wherever the premises are (see [Undefined terms](#undefined-terms)). These inputs also stop the proof:
 
 - A premise or claim that is not a Boolean formula, such as `(PLUS x 1)`, returns `ERROR`.
 - A variable with one sort in the premises and another in the claim returns `ERROR`.
