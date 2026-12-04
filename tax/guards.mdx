@@ -39,7 +39,7 @@ Use it when you need a single, uniform shape across guards (for API responses, g
 | --- | --- | --- |
 | 1. Agent-safe | `agent_message: str` | Short, model-facing summary. No statute IDs, no rule IDs, no detection logic — safe to feed back to an LLM for correction. |
 | 2. Developer | `developer_fields: dict` | Structured evidence: `constraint_id`, `statute`, `jurisdiction`, `audit_trace`, plus guard-specific fields like `deduction`, `net_payable`, `allowable_credit`. |
-| 3. Proof | `proof_ref: Optional[str]` | `sha256:…` hash of the retained proof artifact. Present **only** when `status == VERIFIED`. This is the authority bit. |
+| 3. Proof | `proof_ref: Optional[str]` | `sha256:…` hash of `developer_fields["audit_trace"]`. Present **only** when `status == VERIFIED`, and it must resolve against that trace. |
 
 ### Status states
 
@@ -52,7 +52,9 @@ Use it when you need a single, uniform shape across guards (for API responses, g
 Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `developer_fields.constraint_id`, not in the status.
 
 <Warning>
-  **Authority contract.** `proof_ref is not None` is the **only** signal that a verdict is admissible for control flow. A `VERIFIED` status without a `proof_ref` is structurally impossible — the dataclass raises in `__post_init__`. Do not infer authority from any other field.
+  **Authority contract.** Admit a verdict for control flow only when `is_authoritative` is `True`, or `resolve_proof_ref(result)` returns `True`. Both recompute the hash of the `audit_trace` and compare it with `proof_ref`, so a trace edited after construction is no longer authoritative. A `proof_ref` that is merely present is not enough. A `VERIFIED` result without a resolving `proof_ref` cannot be built: the dataclass raises `ValueError`. `TaxPreFlight` admits a guard result only when its diagnostic is `VERIFIED` and `is_authoritative`.
+
+  The hash is not keyed. It shows that the trace is unchanged, not who produced the result, and any code can build a `VERIFIED` result with `TaxDiagnosticResult.verified()`. Do not admit a `VERIFIED` result read from storage or another service on its `proof_ref` alone. Issuer authentication is tracked in [qwed-tax issue #104](https://github.com/QWED-AI/qwed-tax/issues/104).
 </Warning>
 
 ### Calling `to_diagnostic()`
@@ -73,11 +75,11 @@ raw = guard.calculate_deduction(
 
 diag = TDSGuard.to_diagnostic(raw)
 
-if diag.status is TaxDiagnosticStatus.VERIFIED:
-    # diag.proof_ref is guaranteed non-None here
+if diag.status is TaxDiagnosticStatus.VERIFIED and diag.is_authoritative:
+    # proof_ref resolves against the audit_trace; read proven values from it
     submit_payment(net_payable=diag.developer_fields["net_payable"])
 else:
-    # diag.proof_ref is None — never admit for control flow
+    # never admit for control flow
     escalate(diag.agent_message, constraint_id=diag.developer_fields["constraint_id"])
 ```
 
@@ -91,7 +93,7 @@ For `TDSGuard`, `ValuationGuard` and `PoEMGuard`, `to_diagnostic()` returns `VER
 
 ### Proof references
 
-`compute_proof_ref(evidence)` returns a deterministic `sha256:…` hash over a JSON-serialized evidence dict. `trace_proof_ref(trace)` is a convenience wrapper for the output of `build_trace()`. Both fail closed if the evidence is not JSON-serializable.
+`compute_proof_ref(evidence)` returns a `sha256:…` hash over the RFC 8785 canonical JSON of the evidence. Key order does not matter, and `1` and `1.0` hash the same. `trace_proof_ref(trace)` calls `compute_proof_ref` on the output of `build_trace()`. Both raise `ValueError` for evidence with no canonical form: `NaN` or `Infinity`, an integer a double cannot hold exactly, a non-string or duplicate key, text with an unpaired surrogate, any other type (such as `Decimal`), or nesting deeper than 100 levels, which also covers cycles.
 
 ```python
 from qwed_tax.audit import build_trace, trace_proof_ref, TDS_194J
@@ -101,7 +103,20 @@ proof = trace_proof_ref(trace)
 # "sha256:9f4c…"
 ```
 
-The proof reference binds a verdict to the exact evidence that justified it. If any input, rule, or outcome changes, the hash changes — making verdict/evidence drift structurally detectable in downstream audit logs.
+The proof reference binds a verdict to the exact evidence that justified it. If any input, rule, or outcome in the trace changes, the hash changes, so the result no longer resolves.
+
+A `VERIFIED` result needs a non-empty `developer_fields["audit_trace"]`, and its `proof_ref` must equal the hash of that trace. A made-up `proof_ref`, or one moved onto another trace, raises `ValueError` at construction and in `from_dict()`. The result keeps its own copy of the trace, so editing the caller's dict afterwards changes nothing.
+
+`resolve_proof_ref(result)`, exported from `qwed_tax`, takes a result or its `to_dict()` output, recomputes the hash and returns a `bool`. It never raises.
+
+```python
+from qwed_tax import resolve_proof_ref
+
+resolve_proof_ref(diag)            # True
+resolve_proof_ref(diag.to_dict())  # True, also after json.dumps / json.loads
+```
+
+`proof_ref` covers only the `audit_trace`. Other `developer_fields`, such as `deduction` or `eligible_itc`, are convenience copies and are not proven, so read proven values from the trace. A result round-tripped through `json.dumps` and `json.loads` still resolves. A consumer that parses JSON numbers another way must read them as doubles or keep the exact integer digits; otherwise an integer above 2**53 in the trace stops resolving.
 
 ### Constructing results directly
 
@@ -110,7 +125,7 @@ For custom guards or wrapper code, use the factory methods rather than the raw c
 ```python
 from qwed_tax.diagnostics import TaxDiagnosticResult
 
-# VERIFIED — proof_ref is computed from evidence
+# VERIFIED: proof_ref is computed from evidence, which the result keeps as its audit_trace
 from qwed_tax.audit import build_trace, TDS_194J
 trace = build_trace(TDS_194J, outcome="DEDUCTION_REQUIRED", inputs={"amount": "60000"})
 diag = TaxDiagnosticResult.verified(
@@ -138,7 +153,7 @@ diag = TaxDiagnosticResult.blocked(
 
 ### Serialization
 
-`TaxDiagnosticResult` is frozen and provides `to_dict()` / `from_dict()` for API responses. `to_dict()` includes a flat `is_authoritative` boolean for clients that don't want to inspect `proof_ref` directly.
+`TaxDiagnosticResult` is frozen and provides `to_dict()` / `from_dict()` for API responses. `to_dict()` includes a flat `is_authoritative` boolean, which is `True` only when the `proof_ref` resolves against the `audit_trace`. `from_dict()` raises `ValueError` for a `VERIFIED` dict whose `proof_ref` does not resolve.
 
 ### Migration status
 
@@ -571,7 +586,7 @@ result = guard.verify_flat_tax_rate(
 # TaxResult(verified=True, message="VDA Tax correct (30% of 100000)")
 ```
 
-`verify_set_off` matches `losses` keys without regard to case, surrounding spaces, zero-width or other format characters, or full-width forms (NFKC), so a `"vda"` or `" VDA "` loss is blocked under Section 115BBH too. A key that is not a string, is empty, or is longer than 256 characters fails closed with an `INVALID_INPUT` trace. On the `NO_VDA_LOSS_SETOFF` trace, `losses` is a sorted list of `[head, amount]` pairs rather than a dict.
+`verify_set_off` matches `losses` keys without regard to case, surrounding spaces, zero-width or other format characters, or full-width forms (NFKC), so a `"vda"` or `" VDA "` loss is blocked under Section 115BBH too. A key that is not a string, is empty, is longer than 256 characters or contains an unpaired surrogate fails closed with an `INVALID_INPUT` trace. On the `NO_VDA_LOSS_SETOFF` trace, `losses` is a sorted list of `[head, amount]` pairs rather than a dict.
 
 <Note>
   **Negative VDA income is a loss, not "no income".** `verify_flat_tax_rate` distinguishes three cases:
@@ -692,8 +707,8 @@ result = guard.verify_gst_split(
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `supplier_state` | `str` | Yes | Supplier's state code |
-| `place_of_supply` | `str` | Yes | Place-of-supply state code (case-insensitive) |
+| `supplier_state` | `str` | Yes | Supplier's state code. Text with an unpaired surrogate fails closed |
+| `place_of_supply` | `str` | Yes | Place-of-supply state code (case-insensitive). Text with an unpaired surrogate fails closed |
 | `taxable_value` | `Decimal \| str \| int \| float` | Yes | Taxable value. Must be finite and non-negative |
 | `gst_rate` | `Decimal \| str \| int \| float` | Yes | GST rate as a percentage. Must be finite, non-negative and at most 40 |
 | `claimed_cgst` | `Decimal \| str \| int \| float` | Yes | Claimed CGST. Must be non-negative |
@@ -1228,7 +1243,7 @@ With the same figures, `key_management_location="Singapore"`, `key_management_in
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `company_name` | `str` | Yes | Name of the company. Must be text |
+| `company_name` | `str` | Yes | Name of the company. Must be text without unpaired surrogates |
 | `is_foreign_incorp` | `bool` | Yes | Whether incorporated outside India. Must be a real `bool`. When `False`, the residency is `RESIDENT` (incorporated in India) |
 | `turnover_total` | `Decimal \| str \| int \| float` | Yes | Total turnover. Validated for input shape; not used in the ABOI ratio |
 | `turnover_outside_india` | `Decimal \| str \| int \| float` | Yes | Turnover outside India. Validated for input shape; not used in the ABOI ratio |
@@ -1249,7 +1264,7 @@ The guard needs this fact only for a foreign company that fails ABOI. There, any
 These inputs fail closed on every path, domestic and ABOI included:
 
 - `key_management_in_india` that is not a `bool`: `"key_management_in_india must be a boolean."`
-- `key_management_location` that is not text: `"key_management_location must be text, or omitted."`
+- `key_management_location` that is not text: `"key_management_location must be text, or omitted."` Text with an unpaired surrogate also fails closed.
 - `key_management_in_india=False` with text that names India: `"key_management_in_india is false, but key_management_location names India."` Text names India when India or Bharat appears as a whole token, even spaced or punctuated (`"Mumbai, India"`, `"I.N.D.I.A"`, `"I N D I A"`). It also names India when the whole text is `IN`, `IND` or `356`, or when the text or one part of it is an India ISO 3166-2 code such as `"Pune, IN-MH"`. `"Indiana"` and `"Key managers in Singapore"` do not name India.
 - `company_name` that is not text: `"company_name must be text."`
 
