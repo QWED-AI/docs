@@ -59,7 +59,7 @@ Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `deve
 
 ### Calling `to_diagnostic()`
 
-`TDSGuard`, `ValuationGuard`, `PoEMGuard`, `InputCreditGuard`, `GSTGuard`, and `RemittanceGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
+`TDSGuard`, `ValuationGuard`, `PoEMGuard`, `InputCreditGuard`, `GSTGuard`, `RemittanceGuard`, `NexusGuard`, and `RelatedPartyGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
 
 ```python
 from qwed_tax.guards.tds_guard import TDSGuard
@@ -157,7 +157,7 @@ diag = TaxDiagnosticResult.blocked(
 
 ### Migration status
 
-`to_diagnostic()` is available on **TDSGuard**, **ValuationGuard**, **PoEMGuard**, **InputCreditGuard**, **GSTGuard**, and **RemittanceGuard**, among others. `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` have no `to_diagnostic()` method. Read their `verified` and `computed_only` fields instead.
+`to_diagnostic()` is available on **TDSGuard**, **ValuationGuard**, **PoEMGuard**, **InputCreditGuard**, **GSTGuard**, **RemittanceGuard**, **NexusGuard**, and **RelatedPartyGuard**, among others. `TaxPreFlight.audit_transaction_diagnostic()` combines them into one composite result; see [Composite diagnostic](/tax/integration#composite-diagnostic). `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` have no `to_diagnostic()` method. Read their `verified` and `computed_only` fields instead.
 
 ## United States (IRS)
 
@@ -212,6 +212,8 @@ Any other text, such as `"1099 contractor"` or `"non-employee"`, fails closed. T
 `provides_tools`, `reimburses_expenses`, and `indefinite_relationship` must all be present and must be real booleans. A missing fact or a string such as `"no"` fails closed with an `INVALID_FACTS` audit trace outcome. The `error` lists the invalid fact names. The guard checks facts before it derives a classification or reads the claim.
 
 These rules also apply to `TaxPreFlight` intents with `action: "hire"`, which pass `worker_type` and `worker_facts` to this guard.
+
+The guard reads the three facts once from the dict's own storage, by real type, so an object that only claims `bool` is `INVALID_FACTS`. It reads the claim once as plain text. Every trace records the three facts read, and the `VERIFIED` and `MISCLASSIFICATION` traces record the claim as the vocabulary reads it (`"W2"` or `"1099"`), so `"W2"`, `"W-2"`, `"w2"` and `"EMPLOYEE"` give one proof.
 
 <Warning>
   **Behavior change in v0.2.1.** Claims and facts that earlier versions interpreted are now rejected:
@@ -351,8 +353,10 @@ if not result["verified"]:
 </Warning>
 
 <Note>
-  **Fails closed on unmodeled states.** A call with a `state` code that is not in the threshold table returns `{"verified": False, "error": "State <CODE> not in configured nexus threshold table. Cannot verify nexus liability — block pending rule configuration."}`. The guard never falls back to "not high-risk → no tax" for jurisdictions it has not been configured for.
+  **Fails closed on unmodeled states.** The guard upper-cases only ASCII state codes, so look-alikes such as the `ﬂ` ligature do not read as `FL`. A call with a `state` code that is not in the threshold table returns `{"verified": False, "error": "State <CODE> not in configured nexus threshold table. Cannot verify nexus liability — block pending rule configuration."}`. The guard never falls back to "not high-risk → no tax" for jurisdictions it has not been configured for.
 </Note>
+
+**Diagnostics.** Every result carries an `audit_trace` under rule `ECONOMIC_NEXUS`, with amounts recorded in canonical text. `NexusGuard.to_diagnostic()` returns `VERIFIED` for a matched claim, `UNVERIFIABLE` for a computed-only result or a state with no threshold, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
 
 <Note>
   **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
@@ -865,7 +869,7 @@ result = guard.verify_setoff(
 </Note>
 
 <Note>
-  **`determine_term` raises `ValueError` on unparseable dates and unknown asset types.** Pass `purchase_date` and `sale_date` as `YYYY-MM-DD` strings and an `asset_type` of `equity`, `real_estate`, `debt`, or `debt_fund`. Anything else raises `ValueError` — the previous behavior of returning an `"ERROR_DATE_FORMAT"` sentinel (which then flowed to `verified=True` upstream) or fabricating a 1095-day threshold for unknown assets has been removed. Callers should catch `ValueError` and block. `TaxPreFlight._check_capital_gains` now does this and produces a structured block with the error message.
+  **`determine_term` raises `ValueError` on unparseable dates and unknown asset types.** Pass `purchase_date` and `sale_date` as `YYYY-MM-DD` strings and an `asset_type` of `equity`, `real_estate`, `debt`, or `debt_fund`. A sale dated before the purchase also raises `ValueError`; a same-day sale is still short-term. Anything else raises `ValueError` — the previous behavior of returning an `"ERROR_DATE_FORMAT"` sentinel (which then flowed to `verified=True` upstream) or fabricating a 1095-day threshold for unknown assets has been removed. Callers should catch `ValueError` and block. `TaxPreFlight._check_capital_gains` now does this and produces a structured block with the error message.
 </Note>
 
 ### Accounts payable guards (indirect tax)
@@ -1031,7 +1035,7 @@ An out-of-range value returns `verified: False` with `"<field> is outside the su
    | Unrelated company | `unrelated company`, `unrelated companies` |
 
    Any other role returns `verified: False` with `risk: "UNKNOWN_BORROWER_ROLE"`. This includes a plain `"subsidiary"` or `"subsidiary company"`, a non-string, non-ASCII text, and text with other punctuation. Section 185(3)(c) exempts only a holding company's loan to its wholly owned subsidiary, so the guard does not accept a subsidiary that is not wholly owned. The guard does not check that the lender is the holding company.
-3. **Section 186 rate check.** For an accepted role, the guard parses both rates and benchmarks `interest_rate` against `market_rate`. A rate that does not parse, or one outside the supported numeric range, returns `risk: "INVALID_RATE_INPUT"` with a message naming the field.
+3. **Section 186 rate check.** For an accepted role, the guard parses both rates and benchmarks `interest_rate` against `market_rate`. A rate that does not parse, is negative, or is outside the supported numeric range returns `risk: "INVALID_RATE_INPUT"` with a message naming the field. A rate of zero is still a rate.
 
 A loan that passes returns the canonical role:
 
@@ -1051,6 +1055,10 @@ guard.verify_loan_compliance("company", "consultant", "8.5", "8.0")
 ```
 
 `TaxPreFlight` passes `corporate_action` loan intents to this guard and adds its `message` to `blocks` when the loan does not verify.
+
+**Diagnostics.** Every result carries an `audit_trace` under rule `LOAN_SECTION_185`, `LOAN_SECTION_186` or `LOAN_COMPLIANT`, with rates in canonical text. `RelatedPartyGuard.to_diagnostic()` returns `VERIFIED` for a compliant loan, `UNVERIFIABLE` for an unrecognised borrower role, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
+
+`NexusGuard`, `RelatedPartyGuard` and `TaxPreFlight` read caller text by its real type and plain value: a `str` or `dict` subclass is read as its plain value, and an object that only claims a type through `__class__` is refused. `lender_type` only appears in the message, so anything other than text reads as `"LENDER"`.
 
 #### ValuationGuard.verify_conversion
 

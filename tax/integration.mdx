@@ -169,14 +169,14 @@ The following legacy action names are accepted and canonicalized automatically:
   </Tab>
 </Tabs>
 
-The report always echoes the canonical action (after alias resolution) in the `action` field and an empty `checks_run` list when the intent was rejected before any guard executed.
+The report always echoes the canonical action (after alias resolution) in the `action` field and an empty `checks_run` list when the intent was rejected before any guard executed. Every report also carries `status`, `proof_ref` and `is_authoritative`, omitted from the examples above.
 
 ### Intent fields reference
 
 `audit_transaction` returns a report with the following fields:
 
 <ResponseField name="allowed" type="boolean">
-  `true` only when every selected guard passes. Treat any `false` as a hard block.
+  `true` only when the [composite diagnostic](#composite-diagnostic) is `VERIFIED`, its `proof_ref` resolves, and each check's own `proof_ref` resolves. A guard result with `verified=True` is not enough on its own. Treat any `false` as a hard block.
 </ResponseField>
 <ResponseField name="action" type="string | null">
   The canonical action the intent resolved to (for example, `"hire"`). When the caller submits an unsupported action, this echoes back the raw value they sent; when the payload is entirely missing or empty, it is `null`.
@@ -193,6 +193,45 @@ The report always echoes the canonical action (after alias resolution) in the `a
 <ResponseField name="advisories" type="string[]">
   Optional advisory messages emitted by guards (for example, required TDS deduction amounts).
 </ResponseField>
+<ResponseField name="status" type="string">
+  The composite diagnostic's status: `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`.
+</ResponseField>
+<ResponseField name="proof_ref" type="string | null">
+  The composite diagnostic's `proof_ref`, present only when `status` is `VERIFIED`.
+</ResponseField>
+<ResponseField name="is_authoritative" type="boolean">
+  `true` when the composite's `proof_ref` resolves against its audit trace.
+</ResponseField>
+
+For an allowed report, `action`, `checks_run`, `checks_not_run` and `advisories` are read from the composite's hashed audit trace, which must record the `ALLOWED` outcome and a run of the action's own checks. A check refused without error text reads `"<check> was not verified."`.
+
+### Composite diagnostic
+
+`TaxPreFlight.audit_transaction_diagnostic(intent)` returns the same verdict as one `TaxDiagnosticResult`, and `audit_transaction()` returns a view of it.
+
+- Each guard result is converted with its guard's `to_diagnostic()`. A check that fails before its guard returns a result, such as capital-gains dates that cannot be read, gets a `BLOCKED` diagnostic.
+- The status is the worst of the checks' statuses: `BLOCKED`, then `UNVERIFIABLE`, then `VERIFIED`. An intent that runs no check is `BLOCKED`.
+- The result is `VERIFIED` only when every check that ran is `VERIFIED` with a resolving `proof_ref`.
+- Its audit trace (rule `PREFLIGHT_COMPOSITE`) records the action, each check's `proof_ref` and audit trace, `checks_not_run` and the advisories. For capital gains it also records the asset type, the purchase and sale dates and the term derived from them. Its `proof_ref` is the hash of that trace.
+- `developer_fields` carries the report fields and each check's diagnostic under `checks`.
+
+The checks listed in `checks_not_run` were not verified. As for every `TaxDiagnosticResult`, the hash is not keyed: it shows the trace is unchanged, not who produced it. See [Proof references](/tax/guards#proof-references).
+
+```python
+from qwed_tax import TaxPreFlight, resolve_proof_ref
+
+result = TaxPreFlight().audit_transaction_diagnostic({
+    "action": "pay_invoice",
+    "service_type": "PROFESSIONAL_FEES",
+    "amount": "60000",
+    "ytd_payment": "0",
+    "claimed_deduction": "6000",
+})
+result.status                # TaxDiagnosticStatus.VERIFIED
+resolve_proof_ref(result)    # True
+result.audit_trace["inputs"]["checks_not_run"]
+# ["itc_eligibility", "gst_split", "rcm_applicability"]
+```
 
 ### Redacting block reasons in untrusted contexts
 
@@ -357,7 +396,7 @@ report = preflight.audit_transaction({
 
 ### TDS deduction claims
 
-`action="pay_invoice"` requires `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. `TaxPreFlight` allows the payment only when the result is `VERIFIED`, `verified` is `True` and it carries a `proof_ref`. The required deduction is then surfaced in `advisories`:
+`action="pay_invoice"` requires `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. `TaxPreFlight` allows the payment only when the TDS diagnostic is `VERIFIED` with a resolving `proof_ref`. The required deduction is then surfaced in `advisories`, written in canonical form from the proven trace:
 
 ```python
 report = preflight.audit_transaction({
@@ -368,7 +407,7 @@ report = preflight.audit_transaction({
     "claimed_deduction": "6000",
 })
 # report["allowed"] = True
-# report["advisories"] = ["TDS Required: Deduct 6000.00 from payment."]
+# report["advisories"] = ["TDS Required: Deduct 6000 from payment."]
 ```
 
 `amount` stays the gross invoice amount. `TaxPreFlight` decides whether the payment may go ahead; it does not withhold the TDS or execute the payment. Read the net amount from `TDSGuard.calculate_deduction(...)["net_payable"]` if you need it.
