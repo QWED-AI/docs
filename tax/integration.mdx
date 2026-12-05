@@ -191,7 +191,7 @@ The report always echoes the canonical action (after alias resolution) in the `a
   Checks that were **not** executed for this action — either guards that weren't selected because their trigger fields were absent, or **known gaps** (checks not yet implemented for the action). For example, `action="hire"` reports `payroll_arithmetic`, `withholding_legality`, `reciprocity`, and `filing_obligations` as known gaps; `action="pay_invoice"` reports `itc_eligibility`, `gst_split`, and `rcm_applicability`. Use this list to decide which follow-up guards or human reviews are still required before execution.
 </ResponseField>
 <ResponseField name="advisories" type="string[]">
-  Optional advisory messages emitted by guards (for example, required TDS deduction amounts).
+  Advisory messages from the checks, such as the TDS deduction to make. Present only on an allowed report, where they are read from the composite's hashed trace. A blocked `pay_invoice` report no longer carries the TDS advisory.
 </ResponseField>
 <ResponseField name="status" type="string">
   The composite diagnostic's status: `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`.
@@ -596,6 +596,10 @@ print(result.message)
 ## TypeScript SDK
 
 Run compliance checks proactively in the browser or frontend.
+
+<Warning>
+  **`TaxPreFlight.audit` does not fail closed yet ([qwed-tax #71](https://github.com/QWED-AI/qwed-tax/issues/71)).** Unlike the Python `TaxPreFlight`, it ignores `action` and returns `allowed: true` when none of its checks runs, including for `{}`. It does not compare a missing or falsy `worker_type`, it counts an omitted transaction count as 0, and it reads worker facts that show an employee indicator but meet neither employee rule as a contractor, where the Python guard reports them as ambiguous. Treat `allowed: true` as "no check failed", not as a verification, and always pass `worker_type` and the transaction count.
+</Warning>
 
 ```bash
 npm install @qwed-ai/tax

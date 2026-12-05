@@ -359,7 +359,7 @@ if not result["verified"]:
 **Diagnostics.** Every result carries an `audit_trace` under rule `ECONOMIC_NEXUS`, with amounts recorded in canonical text. `NexusGuard.to_diagnostic()` returns `VERIFIED` for a matched claim, `UNVERIFIABLE` for a computed-only result or a state with no threshold, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
 
 <Note>
-  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
+  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error (one exception: `checkNexus` upper-cases the state before the lookup, so the `ﬂ` ligature still verifies as Florida; only the Python guard refuses non-ASCII state codes), non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
 </Note>
 
 ### PayrollGuard (FICA limits)
@@ -955,6 +955,8 @@ InputCreditGuard.to_diagnostic(result).status
 | `RENT_LAND` | 194I | 10% | Not verified: see below |
 
 Thresholds are "exceeds": a professional fee that brings the year to exactly ₹50,000 owes no TDS. Below the threshold, the computed deduction is `"0"`.
+
+In `TDSGuard.tds_rules`, each rule has `aggregate_threshold`, plus `single_threshold` for 194C; the 194I rent rule has only `monthly_threshold`. No rule has a `threshold` key, so code that reads `["threshold"]` gets a `KeyError`.
 
 ```python
 from qwed_tax.guards.tds_guard import TDSGuard
