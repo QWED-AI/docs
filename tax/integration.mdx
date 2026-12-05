@@ -104,10 +104,10 @@ Every intent must include an `action` field. `TaxPreFlight` normalizes the actio
 | `hire` | Worker classification (W-2 vs 1099) | `worker_type`, `worker_facts.provides_tools`, `worker_facts.reimburses_expenses`, `worker_facts.indefinite_relationship` |
 | `economic_nexus` | US sales-tax nexus check | `state`, `sales_data.amount`, `sales_data.transactions`, `claimed_collects_tax` |
 | `trade_tax` | Trader set-off or capital gains | `loss_head`, `offset_head`, `loss_amount` — **or** — `asset_type`, `dates.buy`, `dates.sell`, `claimed_rate` |
-| `corporate_action` | Related-party loans or startup valuations | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` — **or** — `investment_round="convertible_note"` plus `investment_amount`, `cap_price`, `discount`, `next_round_price` |
+| `corporate_action` | Related-party loans or startup valuations | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` — **or** — `investment_round="convertible_note"` plus `investment_amount`, `cap_price`, `discount`, `next_round_price`, `claimed_shares` |
 | `remit_money` | International remittance (LRS/TCS) | `remittance_amount_usd`, `purpose`, `fy_usage` |
 | `expense_claim` | Input Tax Credit eligibility | `expense_category`, `amount`, `tax_paid` |
-| `pay_invoice` | Withholding / TDS on vendor payment | `service_type`, `amount`, `ytd_payment` |
+| `pay_invoice` | Withholding / TDS on vendor payment | `service_type`, `amount`, `ytd_payment`, `claimed_deduction` |
 
 The following legacy action names are accepted and canonicalized automatically:
 
@@ -169,14 +169,14 @@ The following legacy action names are accepted and canonicalized automatically:
   </Tab>
 </Tabs>
 
-The report always echoes the canonical action (after alias resolution) in the `action` field and an empty `checks_run` list when the intent was rejected before any guard executed.
+The report always echoes the canonical action (after alias resolution) in the `action` field and an empty `checks_run` list when the intent was rejected before any guard executed. Every report also carries `status`, `proof_ref` and `is_authoritative`, omitted from the examples above.
 
 ### Intent fields reference
 
 `audit_transaction` returns a report with the following fields:
 
 <ResponseField name="allowed" type="boolean">
-  `true` only when every selected guard passes. Treat any `false` as a hard block.
+  `true` only when the [composite diagnostic](#composite-diagnostic) is `VERIFIED`, its `proof_ref` resolves, and each check's own `proof_ref` resolves. A guard result with `verified=True` is not enough on its own. Treat any `false` as a hard block.
 </ResponseField>
 <ResponseField name="action" type="string | null">
   The canonical action the intent resolved to (for example, `"hire"`). When the caller submits an unsupported action, this echoes back the raw value they sent; when the payload is entirely missing or empty, it is `null`.
@@ -191,8 +191,47 @@ The report always echoes the canonical action (after alias resolution) in the `a
   Checks that were **not** executed for this action — either guards that weren't selected because their trigger fields were absent, or **known gaps** (checks not yet implemented for the action). For example, `action="hire"` reports `payroll_arithmetic`, `withholding_legality`, `reciprocity`, and `filing_obligations` as known gaps; `action="pay_invoice"` reports `itc_eligibility`, `gst_split`, and `rcm_applicability`. Use this list to decide which follow-up guards or human reviews are still required before execution.
 </ResponseField>
 <ResponseField name="advisories" type="string[]">
-  Optional advisory messages emitted by guards (for example, required TDS deduction amounts).
+  Advisory messages from the checks, such as the TDS deduction to make. Present only on an allowed report, where they are read from the composite's hashed trace. A blocked `pay_invoice` report no longer carries the TDS advisory.
 </ResponseField>
+<ResponseField name="status" type="string">
+  The composite diagnostic's status: `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`.
+</ResponseField>
+<ResponseField name="proof_ref" type="string | null">
+  The composite diagnostic's `proof_ref`, present only when `status` is `VERIFIED`.
+</ResponseField>
+<ResponseField name="is_authoritative" type="boolean">
+  `true` when the composite's `proof_ref` resolves against its audit trace.
+</ResponseField>
+
+For an allowed report, `action`, `checks_run`, `checks_not_run` and `advisories` are read from the composite's hashed audit trace, which must record the `ALLOWED` outcome and a run of the action's own checks. A check refused without error text reads `"<check> was not verified."`.
+
+### Composite diagnostic
+
+`TaxPreFlight.audit_transaction_diagnostic(intent)` returns the same verdict as one `TaxDiagnosticResult`, and `audit_transaction()` returns a view of it.
+
+- Each guard result is converted with its guard's `to_diagnostic()`. A check that fails before its guard returns a result, such as capital-gains dates that cannot be read, gets a `BLOCKED` diagnostic.
+- The status is the worst of the checks' statuses: `BLOCKED`, then `UNVERIFIABLE`, then `VERIFIED`. An intent that runs no check is `BLOCKED`.
+- The result is `VERIFIED` only when every check that ran is `VERIFIED` with a resolving `proof_ref`.
+- Its audit trace (rule `PREFLIGHT_COMPOSITE`) records the action, each check's `proof_ref` and audit trace, `checks_not_run` and the advisories. For capital gains it also records the asset type, the purchase and sale dates and the term derived from them. Its `proof_ref` is the hash of that trace.
+- `developer_fields` carries the report fields and each check's diagnostic under `checks`.
+
+The checks listed in `checks_not_run` were not verified. As for every `TaxDiagnosticResult`, the hash is not keyed: it shows the trace is unchanged, not who produced it. See [Proof references](/tax/guards#proof-references).
+
+```python
+from qwed_tax import TaxPreFlight, resolve_proof_ref
+
+result = TaxPreFlight().audit_transaction_diagnostic({
+    "action": "pay_invoice",
+    "service_type": "PROFESSIONAL_FEES",
+    "amount": "60000",
+    "ytd_payment": "0",
+    "claimed_deduction": "6000",
+})
+result.status                # TaxDiagnosticStatus.VERIFIED
+resolve_proof_ref(result)    # True
+result.audit_trace["inputs"]["checks_not_run"]
+# ["itc_eligibility", "gst_split", "rcm_applicability"]
+```
 
 ### Redacting block reasons in untrusted contexts
 
@@ -239,13 +278,15 @@ Each action requires a complete claim shape. If any listed field is missing, `nu
 | `trade_tax` (trader set-off) | `loss_head`, `offset_head`, `loss_amount` |
 | `trade_tax` (capital gains) | `asset_type`, `dates.buy`, `dates.sell`, `claimed_rate` |
 | `corporate_action` (loans) | `lender_type`, `borrower_role`, `interest_rate`, `market_rate` |
-| `corporate_action` (valuation) | `investment_round`, `investment_amount`, `cap_price`, `discount`, `next_round_price` |
+| `corporate_action` (valuation) | `investment_round`, `investment_amount`, `cap_price`, `discount`, `next_round_price`, `claimed_shares` |
 | `remit_money` | `remittance_amount_usd`, `purpose`, `fy_usage` |
 | `expense_claim` | `expense_category`, `amount`, `tax_paid` |
-| `pay_invoice` | `service_type`, `amount`, `ytd_payment` |
+| `pay_invoice` | `service_type`, `amount`, `ytd_payment`, `claimed_deduction` |
 
 <Note>
-  For `trade_tax` and `corporate_action`, at least one of the claim shapes above must be fully present. Providing trigger fields for a claim but omitting any of its required fields is treated as an incomplete claim and fails closed. Startup valuation (`corporate_action`) additionally only runs when `investment_round == "convertible_note"`; other rounds are blocked with an explicit message.
+  For `trade_tax` and `corporate_action`, at least one of the claim shapes above must be fully present. Providing trigger fields for a claim but omitting any of its required fields is treated as an incomplete claim and fails closed.
+
+  For `corporate_action`, any non-empty `investment_round` selects the startup valuation check, even when the loan fields are also complete. The check only runs when `investment_round` is exactly the string `"convertible_note"`. Any other value, such as `"series_a"`, `"Convertible Note"`, `"convertible-note"` or a non-string, blocks the action before any check runs with `investment_round must be exactly "convertible_note": startup valuation is only verified for convertible notes, so other rounds and spellings are blocked.` A convertible note with missing valuation fields or a missing `claimed_shares` also blocks, so a valid loan check cannot let it through.
 </Note>
 
 ### Economic nexus requires an explicit boolean claim
@@ -284,7 +325,7 @@ See [NexusGuard](/tax/guards#nexusguard-economic-nexus) for the underlying `chec
 
 ### Numeric inputs must be finite
 
-Guards that work with money — `RemittanceGuard` and `TDSGuard` — reject non-numeric, `NaN`, and infinite values. The surrounding `audit_transaction` call surfaces these as block reasons so an upstream LLM cannot smuggle through a malformed number.
+Guards that work with numbers reject non-numeric, `NaN`, and infinite values, and values with more than 1,000 digits either side of the decimal point. See [Numeric input range](/tax/guards#numeric-input-range). The surrounding `audit_transaction` call surfaces these as block reasons so an upstream LLM cannot smuggle through a malformed number.
 
 ```python
 report = preflight.audit_transaction({
@@ -292,10 +333,10 @@ report = preflight.audit_transaction({
     "service_type": "PROFESSIONAL_FEES",
     "amount": float("inf"),
     "ytd_payment": 0,
+    "claimed_deduction": "0",
 })
 # report["allowed"] = False
-# report["blocks"] contains:
-#   "TDS verification requires finite invoice_amount and ytd_payment values."
+# report["blocks"] = ["invoice_amount must be a finite numeric value."]
 ```
 
 ### Intent field types
@@ -319,19 +360,22 @@ report = preflight.audit_transaction({
 | `borrower_role` | `str` | RelatedPartyGuard |
 | `interest_rate` | `float` | RelatedPartyGuard |
 | `market_rate` | `float` | RelatedPartyGuard |
-| `investment_round` | `str` | ValuationGuard (when `"convertible_note"`) |
+| `investment_round` | `str` | ValuationGuard (must be exactly `"convertible_note"`) |
 | `investment_amount` | `str` | ValuationGuard |
 | `cap_price` | `str` | ValuationGuard |
 | `discount` | `str` | ValuationGuard |
 | `next_round_price` | `str` | ValuationGuard |
+| `claimed_shares` | `str` | ValuationGuard |
+| `claimed_price` | `str` | ValuationGuard (optional; checked when present) |
 | `remittance_amount_usd` | `float` | RemittanceGuard |
-| `purpose` | `str` | RemittanceGuard |
+| `purpose` | `str` | RemittanceGuard (must be a [recognised purpose code](/tax/guards#purpose-screen); a prohibited or unrecognised purpose blocks) |
 | `fy_usage` | `float` | RemittanceGuard |
 | `expense_category` | `str` | InputCreditGuard |
 | `amount` | `float` | InputCreditGuard, TDSGuard |
-| `tax_paid` | `float` | InputCreditGuard |
+| `tax_paid` | `float` | InputCreditGuard (at most 40% of `amount`, the taxable value excluding GST, plus paise rounding) |
 | `service_type` | `str` | TDSGuard |
 | `ytd_payment` | `float` | TDSGuard |
+| `claimed_deduction` | `str` | TDSGuard |
 
 ### Capital gains date validation
 
@@ -350,23 +394,34 @@ report = preflight.audit_transaction({
 # ]
 ```
 
-### TDS advisories now block
+### TDS deduction claims
 
-When `action="pay_invoice"` requires a TDS deduction, the transaction is **blocked** and the required deduction is surfaced in both `advisories` and `blocks`. The agent must re-issue the payment net of TDS before execution can proceed:
+`action="pay_invoice"` requires `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. `TaxPreFlight` allows the payment only when the TDS diagnostic is `VERIFIED` with a resolving `proof_ref`. The required deduction is then surfaced in `advisories`, written in canonical form from the proven trace:
 
 ```python
 report = preflight.audit_transaction({
     "action": "pay_invoice",
     "service_type": "PROFESSIONAL_FEES",
-    "amount": 50000,
+    "amount": 60000,
     "ytd_payment": 0,
+    "claimed_deduction": "6000",
 })
-# report["allowed"] = False
-# report["advisories"] = ["TDS Required: Deduct 5000.00 from payment."]
-# report["blocks"] = [
-#     "Invoice payment requires TDS deduction of 5000.00 before execution."
-# ]
+# report["allowed"] = True
+# report["advisories"] = ["TDS Required: Deduct 6000 from payment."]
 ```
+
+`amount` stays the gross invoice amount. `TaxPreFlight` decides whether the payment may go ahead; it does not withhold the TDS or execute the payment. Read the net amount from `TDSGuard.calculate_deduction(...)["net_payable"]` if you need it.
+
+Every other result blocks the payment:
+
+- **Wrong claim:** `blocks` contains `"TDS mismatch: computed deduction is 6000.00, claimed deduction is 5000."`
+- **No `claimed_deduction`:** the intent is an incomplete claim, and `blocks` lists the `invoice_tds` claim shape with its four fields.
+- **Catch-up or rent:** when the year's total first crosses the threshold with earlier payments, or for `RENT_LAND`, the guard cannot verify the deduction, and `blocks` contains its explanation. See [TDSGuard](/tax/guards#tdsguard-withholding-tax).
+- **Invalid claim form:** the guard rejects floats, exponents and separators. See [Claimed amounts](/tax/guards#claimed-amounts).
+
+<Warning>
+  **Behaviour change.** Before, `TaxPreFlight` blocked a `pay_invoice` intent without `claimed_deduction` whenever TDS was due, with `"Invoice payment requires TDS deduction of <amount> before execution."`, and allowed it when none was due. Now every `pay_invoice` intent must include `claimed_deduction`, a matching claim is allowed with the deduction as an advisory, and the thresholds are the FY 2025-26 ones (194J above ₹50,000, 194H above ₹20,000 at 2%, 194C on a single payment above ₹30,000 or a yearly total above ₹1,00,000). Startup valuation intents (`corporate_action` with `investment_round: "convertible_note"`) must include `claimed_shares` in the same way.
+</Warning>
 
 ### Example: unsupported action
 
@@ -542,6 +597,10 @@ print(result.message)
 
 Run compliance checks proactively in the browser or frontend.
 
+<Warning>
+  **`TaxPreFlight.audit` does not fail closed yet ([qwed-tax #71](https://github.com/QWED-AI/qwed-tax/issues/71)).** Unlike the Python `TaxPreFlight`, it ignores `action` and returns `allowed: true` when none of its checks runs, including for `{}`. It does not compare a missing or falsy `worker_type`, it counts an omitted transaction count as 0, and it reads worker facts that show an employee indicator but meet neither employee rule as a contractor, where the Python guard reports them as ambiguous. Treat `allowed: true` as "no check failed", not as a verification, and always pass `worker_type` and the transaction count.
+</Warning>
+
 ```bash
 npm install @qwed-ai/tax
 ```
@@ -606,5 +665,5 @@ TaxPreFlight.audit({
 </Note>
 
 <Note>
-  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), and negative `amount` or `transactions` values all fail closed with a structured block reason instead of reading as "below threshold".
+  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), negative `amount` or `transactions` values, and a fractional `transactions` count all fail closed with a structured block reason instead of reading as "below threshold".
 </Note>
