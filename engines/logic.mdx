@@ -48,7 +48,7 @@ else:
 | `status` | Solver result (`developer_fields.status`) | Meaning |
 | --- | --- | --- |
 | `VERIFIED` | `VALID` | The claim follows from the constraints. The response carries no `is_valid`, because this proves the LLM's translation, not your question. |
-| `VERIFIED`, `is_valid: false` | `INVALID` | The claim is proven false. `model` is a counterexample: values that meet the constraints and make the claim false. |
+| `VERIFIED`, `is_valid: false` | `INVALID` | The claim is proven false. `model` is a counterexample: values that meet the constraints where the claim is not true. |
 | `UNVERIFIABLE` | `VACUOUS` | The constraints contradict each other, so every claim follows from them and none is proven (`constraint_id: "dsl_logic_verifier.vacuous_premises"`). |
 | `UNVERIFIABLE` | `SAT` | No claim to prove: the translation states none, or asks only whether some values meet the conditions (goal `SATISFIABILITY`). The conditions can hold, but one satisfying assignment proves nothing (`constraint_id: "logic.satisfiable_not_proven"`). |
 | `UNVERIFIABLE` | `UNSAT` | No claim to prove, or the question asks only whether some values meet the conditions, and no values meet them. |
@@ -84,7 +84,7 @@ The parser accepts only the operator names in this table. Aliases such as `NE`, 
 
 ### Type rules
 
-Every variable has a sort: `Int`, `Real`, or `Bool`. An undeclared variable is an `Int`. Declare other sorts in the `variables` argument of `DSLLogicVerifier.verify_from_dsl()`, for example `variables=[{"name": "flag", "type": "Bool"}]`. On `POST /verify/logic` the query is natural language, and the translator declares the variables it emits. A `(VAR flag Bool)` form inside a larger expression does not compile, even though the compiler's error message suggests it.
+Every variable has a sort: `Int`, `Real`, or `Bool`. An undeclared variable is an `Int`. Declare other sorts in the `variables` argument of `DSLLogicVerifier.verify_from_dsl()`, for example `variables=[{"name": "flag", "type": "Bool"}]`. On `POST /verify/logic` the query is natural language, and the translator declares the variables it emits. A `(VAR flag Bool)` form inside a larger expression does not compile. From v13.0.0, the compiler's error tells you to declare the variable in the `variables` list instead.
 
 The compiler rejects mixed Boolean and numeric operands instead of coercing `True` to `1`. A rejected program returns `ERROR`, never `SAT` or `VERIFIED`.
 
@@ -98,6 +98,42 @@ The compiler rejects mixed Boolean and numeric operands instead of coercing `Tru
 | A `FORALL`/`EXISTS` body must be Boolean | `(FORALL x (GTE (MULT x x) 0))` | `(FORALL x (PLUS x 1))` |
 
 QWED does not infer the sort of an undeclared name from a Boolean literal, because that would hide a translation that forgot the declaration.
+
+### Decimal literals
+
+From v13.0.0, QWED reads a decimal literal from its text as the exact fraction it writes: `0.1` is 1/10, and `0.10000000000000001` is a different number. This applies to the DSL (`DSLLogicVerifier`) and to Python-style formulas passed to `LogicVerifier`. Earlier releases rounded a decimal to the nearest float first, so `prove_from_dsl` and `prove_theorem` proved `0.1 == 0.10000000000000001` and refuted `1.00000000000000001 > 1`. The earlier rounding also read `1e-400` as `0` and `1e400` as infinity.
+
+QWED refuses these literals instead of reading them:
+
+- In the DSL, `inf`, `infinity`, `nan` and `sNaN`, in any letter case, with or without a sign, and `nan` or `sNaN` followed by digits. Earlier releases read `sNaN` as a variable name. In a `LogicVerifier` formula these are ordinary names, not numbers.
+- A decimal whose reduced fraction needs more than 4,000 digits in the numerator or the denominator, such as `1e-4000`. When the Python process sets a lower limit for converting integers to text, that limit applies instead.
+- Any decimal literal longer than 12,000 characters.
+
+In the DSL, a refused literal is a parse error, so `verify_from_dsl()` and `prove_from_dsl()` return `ERROR`. A `LogicVerifier` formula with a refused literal is never `VERIFIED`. `POST /verify/logic` is unaffected: it refuses a decimal in the model's translation (see [Categorical string constants fail closed](#categorical-string-constants-fail-closed)).
+
+### Undefined terms
+
+From v13.0.0, `LogicVerifier` and the DSL compiler read each formula as true only where every term in it is defined, following Kleene's three-valued logic. Earlier releases let Z3 give `x / 0`, `x % 0` and `0 ** -1` a value. So `LogicVerifier.verify_logic()` was `VERIFIED` for `x == 0` with `1 / x == 5`, `prove_theorem` proved `x ** -1 == 0` from `x == 0`, and `prove_from_dsl` found `(EQ (POW x -1) 0)` `VALID` from `(EQ x 0)`.
+
+A comparison that contains one of these terms is neither true nor false, so neither it nor its `Not` holds:
+
+- A division or remainder by zero, including bit-vector division and remainder.
+- Zero to a power that is not positive.
+- A negative base with an exponent that is neither an integer nor an odd root.
+
+A guarded term stays defined where its guard holds, also under a quantifier. For example, `Implies(x != 0, 1 / x > 0)`, `Or(x == 0, 1 / x > 0)` and `If(x > 0, 1 / x, 0) == 1` mean what they say. A formula with no such term behaves as before.
+
+Two other methods change with it:
+
+- `check_equivalence` proves two formulas equivalent only when they have the same value everywhere, undefined included. `1 / x > 0` and `x > 0` are not equivalent, because the first is undefined at `x = 0` where the second is false.
+- `verify_optimization` takes the optimum only where the objective has a value. When no feasible point gives it one, the result is `UNVERIFIABLE` with the message `No feasible solution where the objective has a value: the constraints cannot be satisfied, or the objective is undefined (a division by zero, for example) at every point that satisfies them`.
+
+QWED refuses two kinds of power instead of deciding them:
+
+- `0 ** 0` written with two whole numbers, as `0 ** -1` already was. Earlier releases worked it out as `1`.
+- A power whose exponent is a `Real` term rather than a number, unless its base is positive: a positive number, or a term Z3 simplifies to a positive value, such as `2 ** 0.5`. Write the exponent as a number, make it an `Int`, or make the base positive.
+
+`LogicVerifier.verify_logic()` reports `0 ** 0` and a refused `Real` exponent as `BLOCKED` with `constraint_id: "logic_verifier.invalid_constraint"`, and `0 ** -1` as `BLOCKED` with `constraint_id: "logic_verifier.execution_error"`. In the DSL, `verify_from_dsl()` and `prove_from_dsl()` return `ERROR`.
 
 ### Examples
 
@@ -147,12 +183,17 @@ print(check(verifier.verify_from_dsl("(AND (GT x 10) (LT x 5))")))   # None: x c
 
 | `status` | Meaning |
 | --- | --- |
-| `VALID` | The premises can hold, and no assignment meets them with the claim false |
-| `INVALID` | An assignment meets the premises with the claim false. `model` is that counterexample |
+| `VALID` | The premises can hold, and no assignment meets them with the claim not definitely true |
+| `INVALID` | An assignment meets the premises with the claim not definitely true. `model` is that counterexample |
 | `VACUOUS` | The premises cannot hold together, so every claim follows and none is proven (`constraint_id: "dsl_logic_verifier.vacuous_premises"`) |
 | `UNKNOWN`, `ERROR`, `BLOCKED` | The solver did not decide a step. Fail closed |
 
 `dsl_code` is the statement decided: `(IMPLIES premises claim)`, or the claim alone when there are no premises.
+
+From v13.0.0, `prove_from_dsl` compiles the premises and the claim separately, so `(IMPLIES premises claim)` is an entailment: the claim must be definitely true wherever the premises are (see [Undefined terms](#undefined-terms)). These inputs also stop the proof:
+
+- A premise or claim that is not a Boolean formula, such as `(PLUS x 1)`, returns `ERROR`.
+- A premise program that only declares variables returns `BLOCKED` with `constraint_id: "dsl_logic_verifier.no_constraint"`.
 
 ```python
 result = verifier.prove_from_dsl("(GT x 5)", "(GT x 10)", [{"name": "x", "type": "Int"}])
