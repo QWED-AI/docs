@@ -1,0 +1,725 @@
+---
+title: "Changelog Archive: v7.2.0 to v7.2.3"
+description: "Archived QWED release notes from v7.2.0 to v7.2.3: precision advisory, security hardening, and package releases of that period."
+---
+
+Older changelog entries. See [Changelog](/changelog) for recent releases.
+
+Jump to: [Admin endpoint tenant scoping](#qwed-verification-—-tenant-scoped-admin-endpoints-and-working-rbac) · [`verify_fact` fails closed offline](#qwed-verification-—-verify_fact-fails-closed-offline-and-money-rejects-non-finite-amounts) · [Request caps and sandbox limits](#qwed-verification-—-request-body-caps-timeouts-and-sandbox-concurrency-limits) · [v7.2.3](#v7-2-3-—-code-secret-and-sql-verification-security-release) · [QWED-A2A runtime hardening](#qwed-a2a-—-request-size-limits-engine-budget-and-code-guard-hardening) · [QWED-Tax v0.2.1](#qwed-tax-v0-2-1-—-classification-claim-vocabulary-and-strict-facts) · [QWED-Legal v0.5.1](#qwed-legal-v0-5-1-—-deadlineguard-signing-anchor-allowlist) · [v7.2.2](#v7-2-2-—-verification-soundness-and-safety-hardening) · [Open Responses v0.6.1](#qwed-open-responses-v0-6-1-—-toolguard-verifies-client-action-items) · [QWED-Finance v3.0.1](#qwed-finance-v3-0-1-—-iso-20022-sanctions-and-queryguard-security-fixes) · [QWED-Legal date and input bounds](#qwed-legal-—-fail-closed-date-handling-and-input-bounds) · [Open Responses v0.6.0](#qwed-open-responses-v0-6-0-—-fail-closed-hardening) · [QWED-Legal fail-closed hardening](#qwed-legal-—-fail-closed-hardening-for-guards-diagnostics-and-github-action) · [`qwed init` server identity handshake](#qwed-verification-—-qwed-init-server-identity-handshake) · [Leaked key auto-revocation](#qwed-verification-—-leaked-api-key-auto-revocation-and-false-positive-feedback) · [API-key format spec](#qwed-verification-—-canonical-api-key-format-spec) · [Signed secret-scanning webhook](#qwed-verification-—-signed-secret-scanning-webhook-endpoint) · [v7.2.1](#v7-2-1-—-math-answer-comparison-security-patch) · [v7.2.0](#v7-2-0-—-precision-advisory-and-security-hardening-batch)
+
+---
+
+## QWED Verification — tenant-scoped admin endpoints and working RBAC
+
+**Released: October 15, 2026** · [GitHub PR #450](https://github.com/QWED-AI/qwed-verification/pull/450) · Closes [issue #222](https://github.com/QWED-AI/qwed-verification/issues/222)
+
+> **Security fix.** Admin endpoints now authorize by the API key owner's role and act only on the caller's own organization. Previously, role checks never ran, so every admin endpoint returned `401 Unauthorized`. The endpoints also accepted organization, log, and key IDs from the caller without an ownership check, which would have allowed cross-tenant access once role checks worked.
+
+### What changed
+
+- **Working role checks.** QWED authenticates the API key, then checks the owning user's role. The key must be live (not revoked or expired), and the owning user and organization must be active, with the user in the key's organization. Otherwise QWED returns `403 Forbidden`.
+- **Tenant scoping with `403`.** `GET /admin/compliance/export/csv`, `GET /admin/compliance/report/soc2/{org_id}`, and `GET /admin/security/threats/{org_id}` return `403 Forbidden` for another organization's ID.
+- **Tenant scoping with `404`.** `GET /admin/compliance/verify/{log_id}` and `POST /admin/keys/rotate` return `404 Not Found` for an ID in another organization, without revealing that it exists.
+- **Key rotation rules.** Members can rotate only their own keys. Owners and admins can rotate other users' keys only when the key owner doesn't hold a higher role. Revoked or inactive keys return `404 Not Found`. The new secret is returned only for a key in the caller's organization.
+
+See [Admin endpoints](/api/endpoints#admin-endpoints).
+
+---
+
+## QWED Verification — `verify_fact` fails closed offline and `Money` rejects non-finite amounts
+
+**Released: October 14, 2026** · [GitHub PR #449](https://github.com/QWED-AI/qwed-verification/pull/449) · [GitHub PR #451](https://github.com/QWED-AI/qwed-verification/pull/451)
+
+> `QWEDClient.verify_fact` no longer reports a claim as verified when the QWED service can't be reached. `Money` rejects NaN and Infinity amounts, and `verify_invoice_total` reports invalid inputs as a failed check instead of raising.
+
+<Warning>
+**Behavior change.** `verify_fact` now returns `UNVERIFIABLE` when verification doesn't complete:
+
+```python
+# Before: status="VERIFIED", is_verified=True after only a local PII scan.
+# After: status="UNVERIFIABLE", is_verified=False.
+result = client.verify_fact(claim=claim, context=context)
+if result.status == "UNVERIFIABLE":
+    reject(claim)
+```
+</Warning>
+
+### What changed
+
+- **`verify_fact` fails closed when the service is unreachable (#449).** On a connection failure or a connect or read timeout, the Python SDK returns `status="UNVERIFIABLE"` and `is_verified=False` with a message explaining that remote verification was unavailable. Previously, a connection failure returned `VERIFIED` after only the local PII scan, and a timeout raised an exception. See [`verify_fact`](/sdks/python#verify_fact-claim-context).
+- **`Money` rejects non-finite amounts (#451).** `Money("NaN")`, `Money("Infinity")`, and `Money(float("inf"))` raise `ValueError`.
+- **`verify_invoice_total` never raises on invalid input (#451).** Invalid amounts, a negative or non-finite `tolerance`, or a non-`Decimal` `tolerance` return `(False, reason)` instead of raising. Currency mismatches still return `(False, "Currency mismatch: ...")`.
+
+```python
+from decimal import Decimal
+from qwed_new.core.money import Money, verify_invoice_total
+
+subtotal = Money("1000.00", "USD")
+tax = Money("180.00", "USD")
+claimed_total = Money("1180.00", "USD")
+
+ok, reason = verify_invoice_total(subtotal, tax, claimed_total, tolerance=Decimal("-1"))
+# (False, "Invalid tolerance: Decimal('-1') must be a finite, non-negative Decimal")
+```
+
+---
+
+## QWED Verification — request body caps, timeouts, and sandbox concurrency limits
+
+**Released: October 14, 2026** · [GitHub PR #447](https://github.com/QWED-AI/qwed-verification/pull/447) · [GitHub PR #448](https://github.com/QWED-AI/qwed-verification/pull/448)
+
+> Availability hardening for self-hosted servers. Oversized bodies, slow providers, unbounded batch jobs, and concurrent sandbox containers can no longer stall or exhaust the API. Verdicts and fail-closed behavior are unchanged.
+
+### What changed
+
+- **Body cap on every `/verify` route.** JSON routes accept up to 1,000,000 bytes. `/verify/stats` and `/verify/image` keep their larger upload caps. Oversized bodies return `413` before processing. See [Request limits](/api/endpoints#request-limits).
+- **Blocking work runs off the event loop.** `/verify/code` runs under `QWED_CODE_VERIFY_TIMEOUT` (default 10 seconds) and returns `503` on timeout. Provider calls for `natural_language`, `logic`, and `fact` run under `QWED_PROVIDER_TIMEOUT` (default 30 seconds) and fail closed on timeout.
+- **Bounded batch job store.** `/verify/batch` keeps at most `QWED_BATCH_MAX_JOBS` jobs (default 1000) and evicts finished jobs first. When every stored job is active, new submissions return `503`. Items that exceed `QWED_BATCH_ITEM_TIMEOUT` are marked failed.
+- **Sandbox concurrency limit.** Each server process runs at most `QWED_SANDBOX_MAX_CONCURRENT` sandbox containers (default 4). A request that can't get a slot within `QWED_SANDBOX_ACQUIRE_TIMEOUT` (default 10 seconds) is rejected with `Sandbox capacity reached — retry shortly.`
+
+See [Availability limits](/advanced/self-hosting#availability-limits) for the full configuration reference.
+
+---
+
+## v7.2.3 — Code, secret, and SQL verification security release
+
+**Released: October 13, 2026** · [GitHub Release ↗](https://github.com/QWED-AI/qwed-verification/releases/tag/v7.2.3) · [GitHub PR #441](https://github.com/QWED-AI/qwed-verification/pull/441) · [GitHub PR #444](https://github.com/QWED-AI/qwed-verification/pull/444)
+
+> v7.2.3 is a fail-closed security release covering three advisories published on October 13, 2026: [GHSA-6rxr-gq43-694g](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-6rxr-gq43-694g), [GHSA-64xf-wffc-63fm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-64xf-wffc-63fm), and [GHSA-q5g6-6cw2-cjm3](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-q5g6-6cw2-cjm3). They affect all versions up to 7.2.2. Upgrading is recommended. No breaking wire changes.
+
+<Warning>
+**Behaviour changes.** All three fixes make the engines stricter. No response field is removed or renamed.
+
+- **Code:** code that runs a shell command or subprocess is no longer admitted by the code verifier, even with a constant argument or through an aliased import. Run such commands through a reviewed, sandboxed tool instead.
+- **Secrets:** OpenAI `sk-proj-`, `sk-svcacct-`, and `sk-admin-` keys are now detected, so content that previously passed may now be flagged.
+- **SQL:** MySQL and MariaDB executable comments (`/*! ... */`) are expanded and analysed as SQL, whatever the declared dialect. The new field `developer_fields.executable_comments_expanded` reports when this happened. With `schema_ddl`, a reference to an undeclared table now fails admission with `is_valid: false` and the new constraint `sql_verifier.schema_violation`. Without `schema_ddl`, tables are not checked, as before.
+</Warning>
+
+### Security fixes
+
+- **Code verification never admits shell or process execution** ([GHSA-6rxr-gq43-694g](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-6rxr-gq43-694g)). `os.system`, `os.popen`, the `os.exec*` and `os.spawn*` families, `os.posix_spawn*`, `os.startfile`, `subprocess.*`, `pty.spawn`, and `asyncio.create_subprocess_*` are now blocking `process_execution` findings. This includes calls through aliased imports such as `import subprocess as sp`, `from os import system as run_it`, and `from os import *`. Before, they were warnings and the code was admitted. `verify_code`, `verify_python_deep`, and `POST /verify/code` are covered. See [Code engine](/engines/code#shell-and-process-execution-is-never-admitted).
+- **Project-scoped OpenAI keys are detected** ([GHSA-64xf-wffc-63fm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-64xf-wffc-63fm)). `ConfigGuard` and the code verifier detect `sk-proj-`, `sk-svcacct-`, and `sk-admin-` keys as well as legacy keys. See [ConfigGuard](/sdks/guards#configguard).
+- **SQL in executable comments and tables outside the schema are rejected** ([GHSA-q5g6-6cw2-cjm3](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-q5g6-6cw2-cjm3)). Executable comments (`/*! ... */`, `/*!NNNNN ... */`, `/*M! ... */`) are expanded before analysis, so the SQL inside them is checked. With `schema_ddl`, a query on an undeclared table is `BLOCKED` with `sql_verifier.schema_violation` instead of being admitted with a warning. CTE names are not treated as tables. See [SQL engine](/engines/sql#schema-compliance).
+
+### Soundness eval
+
+From v7.2.3 on, each GitHub release includes a soundness eval report (`eval-results.json`). The eval runs claims with a known answer through the Math, Logic, SQL, Code, and Schema engines, including reproductions of advisories where an engine returned a false `VERIFIED`. The v7.2.3 report covers 76 claims with 0 false accepts.
+
+### Version bumps
+
+| Surface | From | To |
+|---|---|---|
+| `qwed` (PyPI) | `7.2.2` | `7.2.3` |
+| `qwed_sdk` (Python) | `7.2.2` | `7.2.3` |
+| `@qwed-ai/sdk` (npm) | `7.2.2` | `7.2.3` |
+| `qwed` (crates.io) | `7.2.2` | `7.2.3` |
+| API version marker | `7.2.2` | `7.2.3` |
+
+### Upgrading
+
+Pin `qwed>=7.2.3` on PyPI, `@qwed-ai/sdk@^7.2.3` on npm, and `qwed = "7.2.3"` on crates.io, then redeploy. If your generated code runs shell commands, or your SQL queries reference tables outside the `schema_ddl` you pass, expect those to be blocked after the upgrade.
+
+---
+
+## QWED-A2A — request size limits, engine budget, and code guard hardening
+
+**Released: October 12, 2026** · [GitHub PR #164](https://github.com/qwed-ai/qwed-a2a/pull/164) · [GitHub PR #165](https://github.com/qwed-ai/qwed-a2a/pull/165) · [GitHub PR #166](https://github.com/qwed-ai/qwed-a2a/pull/166) · [GitHub PR #169](https://github.com/qwed-ai/qwed-a2a/pull/169)
+
+> Four fail-closed fixes to the A2A runtime. Oversized requests are rejected before they reach an engine. Engines run off the event loop under a wall-clock budget. The code guard sees through aliases and re-bindings. `TrustBoundary` is safe to share across threads.
+
+### What changed
+
+- **`max_payload_size_bytes` is enforced.** It was declared but never read. `POST /a2a/intercept` returns `413` for bodies over the limit plus a 64 KiB envelope allowance, before buffering. An invalid `Content-Length` returns `400`. `intercept()` returns `blocked` with engine `size_limit` for oversized payloads, which also covers library callers. The code guard blocks code over 256 KiB before parsing and returns `unverifiable` for non-string code. Keep a reverse-proxy body limit too.
+- **Engine execution budget.** New `engine_timeout_seconds` config (float, default `5.0`, greater than 0 and at most 60). Engines run on a dedicated pool (4 running, 32 waiting), so health, metrics, and JWKS stay responsive. A timeout returns `error` with engine `engine_timeout`. Overload returns `error` with engine `engine_busy`. Call the new `A2AVerificationInterceptor.close()` from your shutdown hook. A run that already started cannot be killed, and long calls that hold the GIL can still delay the loop.
+- **Code guard alias detection.** The AST layer resolves import aliases, alias chains, re-bound functions, and annotated, walrus, and tuple-unpacking bindings. It also blocks `posix`, `nt`, `builtins`, and `__builtins__` receivers, `os` exec/spawn/`posix_spawn`/`startfile`, star imports from dangerous modules, and `getattr` on a dangerous module. Known gaps are documented. A clean scan stays a non-admissible `heuristic_pass`.
+- **Thread-safe `TrustBoundary`.** Every public method runs under a re-entrant lock. Rate limits hold under concurrency, and eviction no longer races. Trust scopes are snapshotted as frozensets at grant time.
+
+See [Request size limits](/a2a/interceptor#request-size-limits), [Engine execution budget](/a2a/interceptor#engine-execution-budget), [Code guard](/a2a/interceptor#code-guard), and [Thread safety](/a2a/trust-boundary#thread-safety).
+
+---
+
+## QWED-Tax v0.2.1 — classification claim vocabulary and strict facts
+
+**Released: October 10, 2026** in `qwed-tax` 0.2.1 (PyPI and npm `@qwed-ai/tax`) · [GitHub PR #81](https://github.com/QWED-AI/qwed-tax/pull/81) · [Changelog](https://github.com/QWED-AI/qwed-tax/blob/main/CHANGELOG.md)
+
+> `qwed-tax` v0.2.1 is a security patch. Upgrading is recommended for all users of `NexusGuard` (Python and npm) and `ClassificationGuard`. The release also ships the structured nexus claim described in the [August 31](/changelog-archive-v7-0#qwed-tax-—-explicit-boolean-claim-required-for-economic-nexus-verification) and [September 1](/changelog-archive-v7-0#qwed-tax-—-npm-verifier-enforces-structured-nexus-claims-fail-closed) entries.
+
+<Warning>
+**Behavior change.** Classification claims and worker facts that earlier versions interpreted are now rejected:
+
+```python
+# Before: "1099 contractor" was matched by substring and treated as 1099.
+# After: verified=False with an INVALID_CLAIM audit trace outcome.
+guard.verify_classification_claim(
+    llm_claim="1099 contractor",
+    facts={"provides_tools": False, "reimburses_expenses": False, "indefinite_relationship": False},
+)
+
+# After: pass a canonical claim and boolean facts.
+guard.verify_classification_claim(
+    llm_claim="1099",
+    facts={"provides_tools": False, "reimburses_expenses": False, "indefinite_relationship": False},
+)
+```
+</Warning>
+
+### What changed
+
+- **Closed claim vocabulary.** `ClassificationGuard.verify_classification_claim` maps the claim through a fixed set of values instead of substring matching. `W2`, `W-2`, and `EMPLOYEE` map to employee. `1099`, `1099-NEC`, `CONTRACTOR`, and `INDEPENDENT CONTRACTOR` map to contractor. Matching ignores case, spaces, hyphens, and underscores. Any other text fails closed with `INVALID_CLAIM`.
+- **Strict worker facts.** `provides_tools`, `reimburses_expenses`, and `indefinite_relationship` must all be present booleans. Otherwise the result fails closed with `INVALID_FACTS`. Strings such as `"no"` are rejected.
+- **`TaxPreFlight` `hire` intents.** The same vocabulary and fact rules apply to `worker_type` and `worker_facts`.
+- **npm `NexusGuard` fails closed.** The `@qwed-ai/tax` `NexusGuard` blocks states that are not in its threshold table and rejects invalid sales data, including non-object, non-finite, and negative values. The transaction-count prong applies only to states that have one.
+- **npm classification unchanged.** The npm SDK still compares `worker_type` exactly. Pass `"W2"` or `"1099"`.
+
+### Migration
+
+Translate the AI's classification into `"W2"` or `"1099"` and pass each worker fact as a real boolean — map known values explicitly (`"yes"`/`"true"` → `True`, `"no"`/`"false"` → `False`) and reject anything else. Do not wrap a string in `bool()`: `bool("no")` is `True`, which would recreate the bug this release fixes. Nexus callers that relied on `llm_decision` strings must pass `claimed_collects_tax` as a boolean. See [ClassificationGuard](/tax/guards#classificationguard-irs-common-law) and [NexusGuard](/tax/guards#nexusguard-economic-nexus).
+
+---
+
+## QWED-Legal v0.5.1 — DeadlineGuard signing-anchor allowlist
+
+**Released: October 9, 2026** in `qwed-legal` 0.5.1 (PyPI and npm `@qwed-ai/legal`) · [GitHub PR #102](https://github.com/QWED-AI/qwed-legal/pull/102) · [GitHub PR #103](https://github.com/QWED-AI/qwed-legal/pull/103)
+
+> Security patch. `DeadlineGuard` now computes a deadline from `signing_date` only for terms measured forward from signing. Upgrade if you use `DeadlineGuard` through the Python API, the npm SDK, or the GitHub Action.
+
+<Warning>
+**Behavior change.** Terms that are measured backward or anchored to another event now return `UNVERIFIABLE` instead of `VERIFIED`:
+
+```python
+# Before: computed signing + 30 days and could return verified=True.
+# After: UNVERIFIABLE with an UNSUPPORTED trace step.
+guard.verify(signing_date="2026-01-15", term="30 days before signing", claimed_deadline="2026-02-14")
+guard.verify(signing_date="2026-01-15", term="30 days after closing", claimed_deadline="2026-02-14")
+
+# Migration for a forward term anchored to another event:
+# confirm the event date, pass it as signing_date, and rewrite the term.
+guard.verify(signing_date="2026-03-02", term="30 days", claimed_deadline="2026-04-01")
+```
+
+Changing `signing_date` alone does not make an event-anchored term supported. You must also rewrite the term to a bare-relative form such as `"30 days"`.
+</Warning>
+
+### What changed
+
+- **Signing-anchor allowlist.** `DeadlineGuard` computes from `signing_date` only when the term is bare-relative (`"30 days"`) or explicitly anchored to signing or execution (`"30 days from signing"`, `"15 days after execution"`). Every other term fails closed with `UNVERIFIABLE` and an `UNSUPPORTED` trace step.
+- **Directional terms fail closed.** Terms using `before`, `prior to`, `ahead of`, or `preceding` were previously computed forward from signing, which could certify the opposite direction.
+- **Any non-signing event anchor fails closed.** Anchors outside the earlier event list, such as `"after closing"`, `"after completion"`, or `"within 30 days of request"`, are now rejected. The open-ended event-noun list is replaced by an allowlist of signing-anchored phrasings.
+- **Check runs before date arithmetic.** Rejected business-day terms never consult the holiday calendar.
+- **npm engine version gate.** `DeadlineVerifier` in `@qwed-ai/legal` rejects its promise when the importable Python `qwed-legal` is older than 0.5.1. An npm-only upgrade cannot silently keep the old deadline engine. Upgrade both packages:
+
+```bash
+pip install "qwed-legal>=0.5.1"
+npm install @qwed-ai/legal@0.5.1
+```
+
+See [Supported term forms](/legal/guards#supported-term-forms) and [Event-anchored terms](/legal/guards#event-anchored-terms).
+
+---
+
+## v7.2.2 — Verification soundness and safety hardening
+
+**Released: October 9, 2026** · [GitHub Release ↗](https://github.com/QWED-AI/qwed-verification/releases/tag/v7.2.2) · [GitHub PR #434](https://github.com/QWED-AI/qwed-verification/pull/434) · Advisories GHSA-4v5r-g7f4-vvgc, GHSA-mfh5-3c8f-975p, GHSA-j622-qffp-rc27, GHSA-mxwv-x5qm-mrmf
+
+> v7.2.2 is a fail-closed security release covering four coordinated advisories. They affect all versions up to `v7.2.1`. No new capability and no breaking wire changes. Upgrade is recommended for any deployment on `v6.0.0` through `v7.2.1`.
+
+### Security fixes
+
+- **Local SDK math verification.** The SymPy expression validator in `QWEDLocal` now rejects string literals nested inside container arguments. This closes an allow-list bypass that could route untrusted model output to SymPy's string-evaluation path.
+- **Logic verification soundness.** The Z3 constraint evaluator no longer accepts Python boolean operators (`and`, `or`, `not`) or chained comparisons (`a < b < c`) on symbolic objects. The DSL compiler now rejects string literals instead of materializing them as variables. Both cases could previously yield a `VERIFIED` verdict that did not follow from the input.
+- **Large-number math verification.** `verify_math` now compares results at a precision scaled to the operands. Values beyond 15 significant digits are no longer rounded before the comparison, so a wrong claim on a large number can no longer pass as `VERIFIED`.
+- **Computational cost bounds.** The math parser applies its compute-cost gates to implicit-multiplication input (`2x`, `3(x+1)`). The logic and DSL engines bound statically known integer powers. Short requests can no longer exhaust a worker.
+
+### Version bumps
+
+| Surface | From | To |
+|---|---|---|
+| `qwed` (PyPI) | `7.2.1` | `7.2.2` |
+| `qwed_sdk` (Python) | `7.2.1` | `7.2.2` |
+| `@qwed-ai/sdk` (npm) | `7.2.0` | `7.2.2` |
+| `qwed` (crates.io) | `7.2.1` | `7.2.2` |
+| API version marker | `7.2.1` | `7.2.2` |
+
+### Upgrading
+
+<Warning>
+**Upgrading from before v7.2:** re-issue your API keys. Self-hosted deployments must also set `QWED_API_KEY_LOOKUP_SECRET` to a value distinct from `QWED_JWT_SECRET_KEY` before starting the server. Without these steps, old keys return `401 Unauthorized` and a server without the secret refuses to start. See [Authentication](/api/authentication#api-key-storage-and-migration-v7-2).
+</Warning>
+
+Patch release with no code changes required for valid inputs. Pin the new version and redeploy:
+
+```bash
+pip install "qwed==7.2.2"
+npm install @qwed-ai/sdk@7.2.2
+cargo add qwed@7.2.2
+```
+
+Inputs that relied on Python `and`/`or`/`not`, chained comparisons on symbolic variables, or string literals in DSL expressions now fail closed instead of returning `VERIFIED`. Rewrite Z3 constraints with `And(...)`, `Or(...)`, `Not(...)` and separate comparisons, and write DSL logic with the [`AND`/`OR`/`NOT` operators](/engines/logic).
+
+---
+
+## QWED Open Responses v0.6.1 — ToolGuard verifies client action items
+
+**Released: October 9, 2026** in `qwed-open-responses` 0.6.1 (PyPI and npm) · [GHSA-xhq6-w3f2-m5w6](https://github.com/QWED-AI/qwed-open-responses/security/advisories/GHSA-xhq6-w3f2-m5w6) · [PR #71](https://github.com/QWED-AI/qwed-open-responses/pull/71)
+
+> `ToolGuard` now checks Responses API items that ask your client to run shell commands, apply patches, or control a computer. Before v0.6.1, these items read as tool-free content and passed. Upgrade from v0.6.0.
+
+<Warning>
+**Breaking change.** The default blocklist adds `local_shell`, `apply_patch`, and `computer_use`. A default `ToolGuard` now blocks `local_shell_call`, `shell_call`, `apply_patch_call`, and `computer_call` items. To allow them, turn off the default blocklist and allowlist the tools you run:
+
+```python
+# Before: local_shell_call items passed a default ToolGuard
+ToolGuard()
+
+# After: opt out of the defaults and allowlist the action tools you run
+ToolGuard(
+    use_default_blocklist=False,
+    blocked_tools=["bash", "sh", "powershell"],
+    allowed_tools=["local_shell", "apply_patch"],
+)
+```
+
+```typescript
+new ToolGuard({
+  useDefaultBlocklist: false,
+  blockedTools: ["bash", "sh", "powershell"],
+  allowedTools: ["local_shell", "apply_patch"],
+});
+```
+
+`use_default_blocklist=False` drops every default entry, shells included. Re-add the names you still want blocked.
+</Warning>
+
+### What changed
+
+- **Client action items are tool calls.** `ToolGuard` normalizes `local_shell_call`, `shell_call`, `apply_patch_call`, `computer_call`, `custom_tool_call`, and `mcp_approval_request` items into tool calls. Blocklist, allowlist, dangerous-pattern, and validator checks apply. This covers direct items, `output[]` of a response object, `tool_calls[]` entries, and the streaming middleware.
+- **Canonical tool names.** Action items are checked as `local_shell`, `shell`, `apply_patch`, and `computer_use`. Custom tool and MCP approval items use their own `name`. `local_shell` argv lists are also scanned as a joined command line.
+- **Unknown executable items fail closed.** Any other `*_call` or `*_request` item in a streamed item, `output_item` event, or `output[]` of a response object is blocked. Provider-hosted items (`web_search_call`, `file_search_call`, `code_interpreter_call`, `image_generation_call`, `mcp_call`) keep their existing behavior.
+- **Ambiguous action items fail closed.** An action item that also carries a `tool_call`, `function_call`, `function`, or `tool_calls` envelope is blocked. So is a named item whose `tool_name` or `toolName` disagrees with `name`.
+
+### What this means for you
+
+- If your agent runs local shell, patch, or computer-use tools, configure `ToolGuard` with `use_default_blocklist=False` and an `allowed_tools` allowlist.
+- If you rely on the default blocklist for shells, re-add those names through `blocked_tools` when you opt out.
+
+See [Responses API client action items](/open-responses/guards#responses-api-client-action-items) in the guards reference.
+
+---
+
+## QWED-Finance v3.0.1 — ISO 20022, sanctions, and QueryGuard security fixes
+
+**Released: October 9, 2026** in `qwed-finance` 3.0.1 (PyPI, npm `@qwed-ai/finance`, and GitHub Action `QWED-AI/qwed-finance@v3.0.1`) · [Changelog](https://github.com/QWED-AI/qwed-finance/blob/main/CHANGELOG.md)
+
+> `qwed-finance` v3.0.1 is the current release. It fixes three security advisories. Upgrade from v2.1.0 or v3.0.0.
+
+### What changed
+
+- **ISO 20022 business rules read the parsed document** ([GHSA-mrrj-6m2q-jch9](https://github.com/QWED-AI/qwed-finance/security/advisories/GHSA-mrrj-6m2q-jch9)). `CrossGuard.check_business_rules`, `verify_iso20022_with_rules`, and `UCPIntegration.verify_iso20022_payment` take amounts and currencies from the parsed XML tree instead of regex over raw text. Amounts with child nodes, exponents, or grouping separators fail closed.
+- **Sanctions screening resists in-word perturbations** ([GHSA-mv2c-jwm9-pfrq](https://github.com/QWED-AI/qwed-finance/security/advisories/GHSA-mv2c-jwm9-pfrq)). Diacritics and look-alike letters are folded, and separator-free names are compared, so `E.V.I.L. CORP` or `ÉVIL CORP` no longer clears an `EVIL CORP` entry.
+- **QueryGuard rejects MySQL executable comments** ([GHSA-q8r4-6gpp-5fx2](https://github.com/QWED-AI/qwed-finance/security/advisories/GHSA-q8r4-6gpp-5fx2)). Queries containing `/*! ... */` or `/*M! ... */` are unsafe in every QueryGuard check and in `CrossGuard.verify_query_with_pii_protection`.
+
+### Included from v3.0.0 (September 27, 2026)
+
+- **Breaking (npm):** the `@qwed-ai/finance` bridge sends JSON over stdin with runtime validation. Malformed inputs are rejected instead of falling back to defaults.
+- `VerificationReceipt.get_signature(key)`: keyed HMAC-SHA256 over all 15 receipt fields, with no default key. The unkeyed `get_signature()` was removed.
+- ISO currency and amount business limits in receipts and UCP. `UCPIntegration.verify_iso20022_payment` takes `kyc_verified` and requires it to approve.
+- Fail-closed AML, sanctions, amount, and message-validation fixes.
+
+See [QWED Finance overview](/finance/overview), [the 11 guards](https://finance.qwedai.tech/finance/guards), and [GitHub Action](https://finance.qwedai.tech/finance/action).
+
+---
+
+## QWED-Legal — fail-closed date handling and input bounds
+
+**Released: October 7, 2026** in `qwed-legal` 0.5.0 · [GitHub PR #89](https://github.com/QWED-AI/qwed-legal/pull/89) · [GitHub PR #90](https://github.com/QWED-AI/qwed-legal/pull/90) · [GitHub PR #91](https://github.com/QWED-AI/qwed-legal/pull/91) · [GitHub PR #92](https://github.com/QWED-AI/qwed-legal/pull/92) · [GitHub PR #93](https://github.com/QWED-AI/qwed-legal/pull/93)
+
+> `DeadlineGuard` and `StatuteOfLimitationsGuard` no longer guess what a date means. Order-ambiguous dates, partial dates, and event-anchored terms now return `UNVERIFIABLE` instead of a confident verdict. `ClauseGuard` and `ContradictionGuard` gain input bounds.
+
+<Warning>
+**Behavior change.** Some inputs that used to verify now return `UNVERIFIABLE`:
+
+```python
+# Before: "03/04/2026" was read month-first (March 4) and the claim verified.
+# After: UNVERIFIABLE with an AMBIGUITY_NOTED trace step.
+guard.verify(signing_date="03/04/2026", term="30 days", claimed_deadline="2026-04-03")
+
+# Before: computed 30 days from signing.
+# After: UNVERIFIABLE, because the clock starts at receipt, not signing.
+guard.verify(signing_date="2026-01-01", term="30 days after receipt", claimed_deadline="2026-01-31")
+```
+
+Pass ISO `YYYY-MM-DD` dates. ISO year-first and named-month dates still verify.
+</Warning>
+
+### What changed
+
+- **Order-ambiguous numeric dates fail closed (#90).** `DeadlineGuard` and `StatuteOfLimitationsGuard`, including computation-only mode, return `UNVERIFIABLE` with an `AMBIGUITY_NOTED` trace step for dates such as `03/04/2026` that read differently month-first and day-first.
+- **Partial dates fail closed (#91).** Inputs such as `"March 2024"`, `"Friday"`, or `"23:00"` would be completed from the system clock, so both guards reject them. In both cases, parsed datetimes in the result are `None` and the raw strings stay in the trace. `DeadlineGuard.calculate_business_days_between()` raises `ValueError` for these dates.
+- **Event-anchored terms fail closed (#92).** `DeadlineGuard` returns `UNVERIFIABLE` for terms that start the clock at receipt, notice, delivery, occurrence, demand, invoice, breach, termination, service of process, or payment. It no longer computes those deadlines from the signing date.
+- **Deadline comparison by calendar date (#92).** Claimed and computed deadlines are compared by date, not timestamp. Timezone-aware claims are converted to the computed deadline's timezone. Mixed timezone-aware and naive inputs return `UNVERIFIABLE`. `tolerance_days` stays in whole days.
+- **ClauseGuard input bounds (#89).** `check_consistency()` returns `invalid_input` for more than 200 clauses or any clause over 4,096 characters. It reports at most 100 conflict pairs and adds a truncation notice when it stops.
+- **Digit-run bound (#89).** Digit runs longer than 18 characters fail closed in `DeadlineGuard` terms, `ClauseGuard` day counts, and `ContradictionGuard` operands.
+- **Faster US citation patterns (#89).** `CitationGuard` US patterns no longer slow down on adversarial input.
+- **Added — npm SDK (#93).** `JurisdictionVerifier.verifyChoiceOfLaw()` in `@qwed-ai/legal` accepts an optional fourth `contractType` argument and passes it to the guard as `contract_type`. `JurisdictionResult` adds optional `contractType` and `contractClassification` (`goods`, `declared_non_goods`, or `unclassified`) fields. Omitting `contractType` keeps the existing partial-coverage warning. The 0.5.0 npm package is published as `@qwed-ai/legal`.
+
+### What this means for you
+
+- Normalize dates to ISO `YYYY-MM-DD` before calling the deadline and statute guards.
+- For event-anchored deadlines, pass the event date as `signing_date` and drop the anchor from the term. The result reports that date as `signing_date`, so keep the real signing date separately.
+- Treat `invalid_input` from `check_consistency()` on oversized clause lists as a rejection, not a pass.
+
+See [ambiguous and partial dates](/legal/guards#fail-closed-behavior-on-ambiguous-and-partial-dates), [event-anchored terms](/legal/guards#event-anchored-terms), [date-granularity comparison](/legal/guards#date-granularity-comparison), [StatuteOfLimitationsGuard](/legal/guards#6-statuteoflimitationsguard), and [ClauseGuard input validation](/legal/guards#input-validation).
+
+---
+
+## QWED Open Responses v0.6.0 — fail-closed hardening
+
+**Released: October 2, 2026** in `qwed-open-responses` 0.6.0 · [PR #48](https://github.com/QWED-AI/qwed-open-responses/pull/48) · [PR #49](https://github.com/QWED-AI/qwed-open-responses/pull/49) · [PR #50](https://github.com/QWED-AI/qwed-open-responses/pull/50) · [PR #51](https://github.com/QWED-AI/qwed-open-responses/pull/51) · [PR #52](https://github.com/QWED-AI/qwed-open-responses/pull/52) · [PR #55](https://github.com/QWED-AI/qwed-open-responses/pull/55) · [PR #57](https://github.com/QWED-AI/qwed-open-responses/pull/57) · [PR #58](https://github.com/QWED-AI/qwed-open-responses/pull/58) · [PR #59](https://github.com/QWED-AI/qwed-open-responses/pull/59)
+
+> SchemaGuard now rejects undeclared root fields by default, verification is resource-bounded, and ToolGuard, the streaming middleware, and the Express middleware close several bypasses. The Python and npm packages both move to 0.6.0.
+
+<Warning>
+**Breaking change.** SchemaGuard adds `additionalProperties: false` to the root object when your schema doesn't set it. Responses with undeclared top-level fields now fail. An explicit `additionalProperties` in your schema still wins. To keep the old behavior, opt out in the constructor:
+
+```python
+# Before: extra root fields passed silently
+SchemaGuard(schema)
+
+# After: opt out explicitly to allow them
+SchemaGuard(schema, allow_additional_properties=True)
+```
+
+```typescript
+new SchemaGuard(schema, { allowAdditionalProperties: true });
+```
+</Warning>
+
+### What changed
+
+- **SchemaGuard cross-language parity.** JSON Schema `format` validation for `email`, `uuid`, `date-time`, `uri`, and `ipv4` now matches across Python and npm.
+- **Resource-bounded verification.** JSON responses over 100,000 characters or 100 nesting levels, and responses with oversized integers, return a failed verdict instead of raising an exception. SafetyGuard scanning fails closed above 10,000 nodes, 100,000 characters, or 12 nesting levels. Email PII detection uses a linear-time scan.
+- **SchemaGuard reports the first error only.** Failed results carry one error, with the total error count reported as unknown (`total_errors=None`, `errors_truncated=True`).
+- **ToolGuard raw argument scanning.** Dangerous patterns run on the raw parsed argument strings, including nested values and JSON-encoded calls, so custom patterns match across tabs and newlines. Cyclic or too-deep arguments still fail closed.
+- **ToolGuard name and command normalization.** Blocked tool names are normalized for case, surrounding whitespace, dashes, underscores, and camelCase. The default blocklist adds `run_command`, `execute_command`, `command_line`, and `terminal`. Command checks catch comment-separated keywords, spaced dots, and reordered `rm` flags, including inside JSON- and base64-encoded arguments. Allowlist entries still require the exact configured separators. Custom validator keys match case and whitespace but don't merge distinct names.
+- **Streaming tool-call verification.** `OpenResponsesMiddleware.verify_stream` verifies each tool item in its original shape before yielding it. Tool-call types are normalized for case and whitespace. Unknown, ambiguous, or nested tool-shaped items are blocked. `tool_result` and `function_call_output` items pass through when their correlation metadata is valid. ArgumentGuard and TaxGuard checks cover batched and nested calls.
+- **SafetyGuard scans field names and quoted credentials.** Object field names are now checked for PII and prompt injection, not only values. Quoted JSON credentials such as `"api_key": "sk-..."` are blocked. Documented placeholders stay exempt.
+- **npm SafetyGuard configuration parity.** The TypeScript `SafetyGuard` accepts `customPatterns` and `piiAllowList`. Each matched custom pattern blocks and reports its own `custom_pattern` finding. Invalid patterns throw at construction, and a pattern that exceeds its 25 ms execution limit fails the check. `piiAllowList` accepts camelCase and snake_case names, such as `ipAddress` and `ip_address`.
+- **ToolGuard envelope hardening.** Envelopes that carry conflicting tool identities at the root, in a nested call, or in a `function` wrapper are blocked. Configured ToolGuards now check `structured_output` responses too. Nested scans that reach the depth limit block instead of reporting "No tool calls".
+- **Verification context propagation.** A `context` with usage caps now flows through `verify_tool_call`, `verify_structured_output`, and the OpenAI, streaming, LangChain, and LlamaIndex integrations. The OpenAI wrapper takes it as `verification_context` and doesn't send it to OpenAI. The streaming middleware carries running `total_cost` and `total_tokens` forward, so later items can hit SafetyGuard budget limits.
+- **Express middleware fails closed on unparsed bodies.** The npm `verifyRequestBody` middleware returns HTTP 422 when a request declares a body but has no parsed body, even with `blockOnFailure: false`. Bodyless requests and parsed empty JSON continue.
+
+### What this means for you
+
+- Review SchemaGuard schemas for responses that carry extra root fields, and declare them or opt out.
+- If you use the Express middleware, register a body parser such as `express.json()` before it.
+- If ToolGuard now blocks your structured outputs or wrapped tool calls, give each call a single tool identity.
+- To enforce budgets across a stream or agent run, pass usage totals in the verification context.
+
+See the [guards reference](/open-responses/guards), [streaming middleware](/open-responses/overview#streaming-middleware), [OpenAI integration](/open-responses/openai#budget-limits-with-verification-context), and [troubleshooting](/open-responses/troubleshooting).
+
+---
+
+## QWED-Legal — fail-closed hardening for guards, diagnostics, and GitHub Action
+
+**Released: October 7, 2026** in `qwed-legal` 0.5.0 (merged September 29, 2026) · [GitHub PR #83](https://github.com/QWED-AI/qwed-legal/pull/83) · [GitHub PR #84](https://github.com/QWED-AI/qwed-legal/pull/84) · [GitHub PR #85](https://github.com/QWED-AI/qwed-legal/pull/85) · [GitHub PR #87](https://github.com/QWED-AI/qwed-legal/pull/87) · [GitHub PR #88](https://github.com/QWED-AI/qwed-legal/pull/88)
+
+> Five QWED-Legal paths that could report success over empty, blank, or unclassified input now fail closed. The QWED Legal GitHub Action now passes only on deterministic proofs.
+
+<Warning>
+**Breaking change for the QWED Legal GitHub Action.** Every block is now gated on `to_diagnostic().status == VERIFIED`. These runs previously passed and now fail with `verified=false` and a non-zero exit:
+
+- Unknown or misspelled `mode` values.
+- Runs where missing inputs mean zero checks execute.
+- Clause runs, including heuristic `"consistent"` results and single-clause inputs (now `insufficient_input`, `consistent=False`).
+- Citation runs, including format-valid citations.
+
+**Before:** `mode: citation` with a well-formed citation, or `mode: clause` with no detected conflicts, returned `verified=true`.
+
+**After:** Only deterministic deadline and liability exact matches keep `verified=true`. If limited coverage is acceptable for your workflow and the run should still finish green, mark the QWED Legal step `continue-on-error: true`. That matters because a failed step both skips the later steps *and* fails the job: adding `if: always()` to a later step lets it read the output, but it cannot make the run pass. With `continue-on-error: true`, branch on the `results` JSON using `steps.<id>.outputs.results` — `results.citation.valid` for citation format checks and `results.clause.status` for clause results. Use `verify_using_z3()` from the Python API for formal clause proofs.
+</Warning>
+
+### What changed
+
+- **`LiabilityGuard.verify_tiered_liability`: empty tier lists.** `tiers=[]` returns `UNVERIFIABLE` with `total_computed=None` and no `proof_ref`, whether `claimed_total` is zero or not.
+- **`ProvenanceGuard`: strict required fields.** `content_hash`, `model_id`, and `generation_timestamp` must be non-empty strings. `None`, `0`, `False`, `[]`, and whitespace now give `INCOMPLETE_PROVENANCE`. Checks that cannot run are recorded as `hash_integrity_skipped`, `timestamp_valid_skipped`, and `model_allowed_skipped` instead of `CONTENT_TAMPERED` or `UNAUTHORIZED_MODEL`.
+- **`JurisdictionGuard`: blank party entries.** `check_convention_applicability()` returns `UNVERIFIABLE` for blank entries such as `[""]`. Genuine negatives such as `["XX"]` stay deterministic.
+- **`JurisdictionGuard`: three-way `contract_type` classification for CISG.** Goods contracts (separator and case variants accepted, bare `"sale"` excluded) get the CISG warning. Declared non-goods contracts such as `"services"` get no CISG warning. Missing, blank, or unknown values get a partial-coverage warning and are not verified. The US and non-US party pair no longer triggers the CISG warning by itself. The classification is recorded in trace inputs.
+- **Diagnostics: no `proof_ref` without a deterministic step.** `LegalDiagnosticResult.verified()` raises unless the evidence trace has a `DETERMINISTIC` step. Traceless or transport-stripped `"consistent"` verdicts and empty `claim_texts` are demoted to `UNVERIFIABLE`. Blank messages fall back to defaults instead of crashing.
+
+See [LiabilityGuard](/legal/guards#fail-closed-behavior-on-non-finite-and-out-of-range-inputs), [CISG detection](/legal/guards#cisg-detection), [ProvenanceGuard](/legal/guards#verification-checks), [ClauseGuard input validation](/legal/guards#input-validation), and [No proof without a deterministic step](/legal/guards#no-proof-without-a-deterministic-step).
+
+---
+
+## QWED Verification — `qwed init` server identity handshake
+
+**Released: September 23, 2026** · [GitHub PR #388](https://github.com/QWED-AI/qwed-verification/pull/388) · Closes [issue #376](https://github.com/QWED-AI/qwed-verification/issues/376)
+
+> `qwed init` now proves that the local server holds this project's secrets before it bootstraps an API key. Previously, a healthy `/health` only proved that something answered on the port. A foreign process or a stale server running older secret values could receive the bootstrap and issue a key that stops working after a restart.
+
+### What changed
+
+- **New `GET /health/identity` endpoint.** Takes a caller-supplied `nonce` (1–128 characters) and returns HMAC-SHA256 proofs over it under `QWED_JWT_SECRET_KEY` and `QWED_API_KEY_LOOKUP_SECRET`. Returns `400` for a missing or oversized nonce and `503` when server secrets aren't configured. The secrets never leave the server. See [`GET /health/identity`](/api/endpoints#get-%2Fhealth%2Fidentity).
+- **Nonce-bound, replay-safe handshake.** `qwed init` generates a fresh nonce on every run and compares the proofs against locally computed values in constant time. A captured response is useless for any later handshake.
+- **Runs on reused and freshly spawned servers.** A reused server can be foreign or stale even when secrets were retained. A fresh spawn can lose a port race after the health poll.
+- **Fails closed.** A mismatch, a `404` from an older server, any other non-`200` status, a malformed response, an unreachable server, or missing local secrets stops `qwed init` with exit status `1` before any key is issued. Each message tells you to restart the local server or re-run `qwed init`.
+
+See [`qwed init`](/advanced/cli#qwed-init-onboarding-and-bootstrap) and [troubleshooting](/troubleshooting#qwed-init-fails-with-%E2%80%9Cserver-identity-check-failed%E2%80%9D).
+
+---
+
+## QWED Verification — leaked API key auto-revocation and false-positive feedback
+
+**Released: September 22, 2026** · [GitHub PR #380](https://github.com/QWED-AI/qwed-verification/pull/380) · [GitHub PR #386](https://github.com/QWED-AI/qwed-verification/pull/386) · Closes [issue #368](https://github.com/QWED-AI/qwed-verification/issues/368) and [issue #369](https://github.com/QWED-AI/qwed-verification/issues/369)
+
+> Verified reports from `POST /webhooks/secret-scanning` now trigger enforcement. QWED automatically revokes any matching active API key, records a security event, and emails the key owner. An opt-in reporter can send true-positive and false-positive labels back to the scanning service.
+
+### What changed
+
+- **Automatic revocation.** A verified match against an active key sets `is_active=False` and `revoked_at`, and writes a `SECRET_LEAK_AUTO_REVOKED` security event. The event records only the `key_preview`. The plaintext token is never persisted, logged, or emailed.
+- **Owner notification.** QWED emails the key's user, falling back to the organization's first active owner or admin. SMTP phases time out after 10 seconds. Revocation is committed first and is never rolled back if notification fails.
+- **Idempotent handling.** Already-revoked keys and unknown tokens are not acted on. Redelivered or concurrent reports revoke and notify exactly once. Registered scanner patterns cover `qwed_live_` keys only, so `qwed_test_` keys are never reported.
+- **False-positive feedback reporter (opt-in).** Set `QWED_LEAK_FEEDBACK_ENABLED=true` and `QWED_LEAK_FEEDBACK_URL` to POST one label per match after the revocation attempt. Items carry SHA-256 token hashes by default. `QWED_LEAK_FEEDBACK_SEND_RAW=true` is a separate explicit opt-in to send plaintext tokens, and only works with an HTTPS URL.
+
+See [Security hardening — Automatic revocation of leaked keys](/advanced/security-hardening#automatic-revocation-of-leaked-keys) for the full behavior and configuration.
+
+---
+
+## QWED Verification — canonical API-key format spec
+
+**Released: September 22, 2026** · [GitHub PR #387](https://github.com/QWED-AI/qwed-verification/pull/387) · Closes [issue #370](https://github.com/QWED-AI/qwed-verification/issues/370)
+
+> QWED now publishes a canonical, machine-readable specification of its API-key formats, with lookaround-anchored scanning regexes and synthetic test vectors. Use it to build secret scanners, leak detectors, and SDK-side format validators.
+
+### What changed
+
+- **v2 checksummed format documented.** Current keys match `qwed_live_[A-Za-z0-9]{36}`: 30 random Base62 characters followed by a 6-character Base62 CRC32 checksum that you can validate offline.
+- **Legacy v1 still accepted.** Keys matching `qwed_live_[A-Za-z0-9_-]{43}` keep working and are never force-rotated.
+- **`qwed_test_` exclusion.** Scanners must exclude test keys from high-confidence production-secret matching.
+- **Lookaround-anchored regexes.** Published patterns use charset-complement lookarounds instead of `\b`, because a v1 body can end in `-`. RE2-compatible delimiter-class alternatives are included.
+- **Masking guidance.** Masked previews show the prefix, asterisks, and only the last 4 characters.
+- **Machine-readable spec and test vectors.** `spec/api-key-format.json` and `spec/api-key-test-vectors.json` in the `qwed-verification` repository.
+
+See [API key format](/api/authentication#api-key-format) for patterns, checksum details, and scanning rules.
+
+---
+
+## QWED Verification — signed secret-scanning webhook endpoint
+
+**Released: September 20, 2026** · [GitHub PR #374](https://github.com/QWED-AI/qwed-verification/pull/374) · Closes [issue #367](https://github.com/QWED-AI/qwed-verification/issues/367)
+
+> New `POST /webhooks/secret-scanning` endpoint receives signed reports of leaked QWED API keys from GitHub secret scanning and compatible partner scanners. The endpoint is unauthenticated at the transport layer by design — external scanners have no QWED credentials — and the ECDSA-NIST-P256V1-SHA256 signature over the raw request body is the only credential. Verification runs before any JSON parsing, logging, or database work, and every failure mode fails closed to a distinct status code.
+
+### What changed
+
+- **New public endpoint.** `POST /webhooks/secret-scanning` accepts a JSON array of leaked-token matches, verifies the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers against GitHub's published signing keys, and hands verified batches to the revocation sink in the background. See [`POST /webhooks/secret-scanning`](/api/endpoints#post-%2Fwebhooks%2Fsecret-scanning) for the full request/response contract.
+- **Raw-body signature verification.** The signature is verified over the exact bytes received; the body is never re-serialized. Nothing in the payload is parsed or logged until the signature is proven genuine.
+- **P-256 pinning at key-load.** Signing keys are pinned to `secp256r1` when the PEM is loaded, so a future keys-list entry on another curve is dropped at load rather than silently trusted at verify time.
+- **6-hour key cache with rotation retry.** Signing keys are cached in-process for 6 hours with an `ETag`-conditional refetch. On an unknown `key_identifier`, QWED refetches the list exactly once (throttled to one forced refetch per 60 s after a success, 10 s after a failure) and retries. A dead or throttled key service fails closed to `503`.
+- **Timing-safe verdict comparison.** Success and failure branches run through `hmac.compare_digest` on a fixed-shape verdict, and every failure returns the same generic detail so the failing step is not observable.
+- **Fail-closed status separation.** `401` for missing headers, `403` for a proven-bad signature against a fresh anchor, `503` for any state where verification was impossible (signing-key service down, anchor unusable, rotation retry throttled). `413` for over-cap bodies (1 MiB) or batches (500 matches); `400` for a malformed envelope. Tokens never appear in logs.
+- **Optional keys-fetch token.** `GITHUB_KEYS_TOKEN` (or `GITHUB_TOKEN` as a fallback) can be set to raise the outbound rate limit on the keys request. Neither token grants any authority over the incoming webhook — only the signature does.
+
+See [Security hardening — Secret-scanning webhook intake](/advanced/security-hardening#6-secret-scanning-webhook-intake) for the full trust model and operator configuration.
+
+---
+
+## QWED Verification — `qwed init` provisions `QWED_API_KEY_LOOKUP_SECRET`
+
+**Released: September 21, 2026** · [GitHub PR #375](https://github.com/QWED-AI/qwed-verification/pull/375) · Closes [issue #372](https://github.com/QWED-AI/qwed-verification/issues/372)
+
+> Fresh `qwed init` runs no longer crash the child server at boot on the fail-closed `QWED_API_KEY_LOOKUP_SECRET` import check. The CLI now generates the lookup secret alongside `QWED_JWT_SECRET_KEY`, writes it to `.env`, and threads it into the local server it starts.
+
+### What changed
+
+- **Auto-provisioned on first run.** `qwed init` generates a URL-safe random `QWED_API_KEY_LOOKUP_SECRET` (at least 48 bytes) whenever one is not already set, persists it to `.env` with the same `0600` permissions as other credentials, and exports it into the child server's environment.
+- **Retained on re-runs, never rotated.** If `.env`, the process environment, or the project-root `.env` already holds a value, `qwed init` reuses it verbatim. Rotating this secret invalidates every stored API-key lookup digest, so the CLI will not do it for you.
+- **Refuses to persist an unbootable value.** If the existing `QWED_API_KEY_LOOKUP_SECRET` equals `QWED_JWT_SECRET_KEY`, `qwed init` exits with an error instead of writing a value the server would refuse to start with. Remove the offending line (a fresh distinct value is generated) or set a distinct value manually.
+- **Stale-secret guard around the local server.** If `qwed init` regenerates a missing secret but a QWED server is already running with older values, the CLI stops before bootstrapping a new API key — issuing one against a server that cannot verify it would produce a key that dies on the next restart.
+
+See [`qwed init`](/advanced/cli#qwed-init-onboarding-and-bootstrap) and [API key storage and migration](/api/authentication#api-key-storage-and-migration-v7-2) for the full contract.
+
+---
+
+## QWED-A2A — `/a2a/intercept` requires per-agent API keys (breaking)
+
+**Released: September 9, 2026** · [GitHub PR #106](https://github.com/qwed-ai/qwed-a2a/pull/106)
+
+> The FastAPI gateway's `POST /a2a/intercept` endpoint previously trusted the body-declared `sender_agent_id` — any caller could impersonate any agent for trust evaluation, rate limits, and attestation. The endpoint now authenticates every request with a per-agent API key in the `X-API-Key` header, validated against the `QWED_A2A_API_KEYS` environment variable. The authenticated identity overrides the body's `sender_agent_id` everywhere it matters. The dead `AgentMessage.signature` field, which was never verified, is removed.
+
+<Warning>
+**Fail-closed behavior change.** Deployments that do not set `QWED_A2A_API_KEYS` now deny every `/a2a/intercept` request with `401 API authentication is not configured for this service.` There is no anonymous access and no opt-out. Configure a key for each calling agent before upgrading.
+</Warning>
+
+### What changed
+
+- **Per-agent API-key authentication** — `QWED_A2A_API_KEYS` holds a JSON object mapping each key to its agent ID, e.g. `{"key-abc123": "procurement-agent"}`. Missing, unknown, or unconfigured keys return `401`. Keys are compared in constant time.
+- **Authenticated identity wins** — trust-boundary evaluation, token-bucket rate limiting, telemetry, and the attestation JWT all bind to the key's agent ID. If the body's `sender_agent_id` differs, the gateway logs a warning and overrides it. Direct library callers of `intercept()` get no override and own identity binding themselves.
+- **No-restart key rotation** — the key map is read fresh on every request. Update the environment variable and old keys stop matching immediately.
+- **Agent-ID normalization** — map entries are trimmed and validated against the `AgentMessage` contract (max 256 chars, no control characters); invalid entries are dropped and their keys denied.
+- **`AgentMessage.signature` removed** — the optional field was documented as "JWT signature for tamper detection" but was never read by any verification path. Attestation integrity comes from the verdict JWT, not a caller-supplied field.
+
+### Migration
+
+Before (now returns `401`):
+
+```bash
+curl -X POST http://localhost:8000/a2a/intercept \
+  -H "Content-Type: application/json" \
+  -d '{"sender_agent_id": "agent-A", "receiver_agent_id": "agent-B", "payload_type": "general", "payload": {"message": "Hello!"}}'
+```
+
+After — configure a key map on the gateway and send the header:
+
+```bash
+export QWED_A2A_API_KEYS='{"key-for-A": "agent-A"}'
+
+curl -X POST http://localhost:8000/a2a/intercept \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: key-for-A" \
+  -d '{"sender_agent_id": "agent-A", "receiver_agent_id": "agent-B", "payload_type": "general", "payload": {"message": "Hello!"}}'
+```
+
+If any client still sends `signature` in the message body, remove the field. See [Gateway authentication](/a2a/deployment#gateway-authentication) for the full key format and rotation guidance.
+
+## QWED-A2A — cross-deployment trusted issuers and jti replay lifecycle (security release)
+
+**Released: September 9, 2026** · [GitHub PR #108](https://github.com/QWED-AI/qwed-a2a/pull/108) · [GitHub PR #109](https://github.com/QWED-AI/qwed-a2a/pull/109) · Closes [issue #84](https://github.com/QWED-AI/qwed-a2a/issues/84) and [issue #85](https://github.com/QWED-AI/qwed-a2a/issues/85)
+
+> Two fixes to `A2ACryptoService` attestation verification. Peer deployments can now be registered as trusted issuers, so verifying another deployment's attestations no longer tempts operators into sharing one private key across deployments. And the jti replay registry now separates issuance from consumption: an issuer can verify its own token once, duplicate `trace_id`s are rejected at signing, and the consumption registry is injectable for cross-worker replay protection.
+
+### Cross-deployment verification (PR #108)
+
+- **Trusted issuers.** `verify_attestation` accepts an optional `trusted_issuers` mapping of issuer IDs to `{"deployment_id": ..., "jwks": ...}`, with the `QWED_A2A_TRUSTED_ISSUERS` environment variable as fallback. Register a peer by copying its `/.well-known/jwks.json` entry verbatim. The env var is re-read on every verification, so key rotation needs no restart.
+- **Fail-closed on every mismatch.** Unknown issuers, `kid` mismatches, and `deployment_id` mismatches all deny. Routing never trusts unverified claims: header and payload are read only after a candidate key verifies the signature, and one public key registered under two issuer identities keeps only the first identity.
+- **Verifier-only nodes.** A node with no local signing key can verify peer tokens against trusted issuers. Only signing, JWKS publishing, and the interceptor still require `QWED_A2A_SIGNING_KEY_PEM`. With neither a local key nor trusted issuers, verification returns `No verification keys available` instead of raising.
+- **Peer jti namespacing.** Replay tracking for peer tokens is namespaced per issuer, so two deployments reusing the same trace ID never shadow each other.
+
+### jti registry lifecycle (PR #109)
+
+- **Issuance/consumption split.** `sign_verdict` records the `trace_id` in a separate per-instance issuance record instead of the consumption registry, so an issuer can verify its own token once — the second presentation is a replay.
+- **Duplicate trace IDs rejected at signing.** Reusing a `trace_id` within its validity window raises `ValueError` at `sign_verdict` instead of minting two tokens under one `jti`.
+- **Injectable consumption registry.** `A2ACryptoService(jti_registry=...)` accepts a shared registry (Redis, database) for cross-worker replay protection. The default remains process-local: two workers in two processes share nothing. Injected registries must provide atomic insert-if-absent, retention covering token lifetime, and a numeric `ttl_seconds` at least `validity_seconds` — anything less raises `ValueError` at construction.
+
+### Upgrading
+
+<Warning>
+**Behavior changes.** Code that relied on signing twice with the same `trace_id` now gets `ValueError` at the second `sign_verdict`. Code that verified the same token twice on one instance now gets `Replay detected: jti already seen` on the second call — previously issuers could not self-verify at all, while consumers could sometimes replay. Verifier-only nodes that expected `verify_attestation` to raise `RuntimeError` without a signing key now get a `(False, None, ...)` tuple or, with trusted issuers configured, successful peer verification. Multi-worker deployments should inject a shared `jti_registry` — the default registry does not detect replays across processes.
+</Warning>
+
+See [Crypto attestations](/a2a/crypto-attestations#cross-deployment-verification-trusted-issuers) for configuration and the full replay-scope documentation.
+
+---
+
+## v7.2.1 — Math answer comparison security patch
+
+**Released: September 14, 2026** · [GitHub Release ↗](https://github.com/QWED-AI/qwed-verification/releases/tag/v7.2.1) · [GitHub PR #365](https://github.com/QWED-AI/qwed-verification/pull/365) · Advisory [GHSA-xmm6-8r3x-j567](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-xmm6-8r3x-j567)
+
+> v7.2.1 is a fail-closed security patch. The math answer comparison path previously fed the untrusted model answer to raw `sympy.sympify`, which is an eval sink that can execute dunder-traversal gadgets smuggled in the answer turn. The answer is now parsed only through the hardened `safe_parse_expr`, and unparseable input fails closed. No new capability and no breaking wire changes. Upgrade is recommended for any deployment on `v6.0.0` through `v7.2.0`.
+
+### Security fix
+
+- **Hardened answer parsing.** `QWEDLocal._math_answers_match` no longer calls `sympy.sympify` on the model's answer. It now parses through `safe_parse_expr`, which applies a character allow-list, an AST allow-list, strips builtins, and enforces the compute-cost bounds introduced in v7.2.0. Unparseable answers and a missing parser both return `False`, so the comparison never treats an attacker-controlled string as "equal" by accident.
+- **Release boundary gate covers the SDK.** `scripts/check_boundary.py` now scans `qwed_sdk/` and forbids raw `sympify` outside approved wrappers, so the eval sink cannot reappear in a future refactor.
+
+### Version bumps
+
+| Surface | From | To |
+|---|---|---|
+| `qwed` (PyPI) | `7.2.0` | `7.2.1` |
+| `qwed_sdk` (Python) | `7.2.0` | `7.2.1` |
+| `@qwed-ai/sdk` (npm) | `7.2.0` | `7.2.1` |
+| `qwed` (crates.io) | `7.2.0` | `7.2.1` |
+| API version marker | `7.2.0` | `7.2.1` |
+
+### Upgrading
+
+Patch release with no code changes required. Pin `qwed>=7.2.1` on PyPI, `@qwed-ai/sdk@^7.2.1` on npm, and `qwed = "7.2.1"` on crates.io, then redeploy. Wire formats and public APIs are unchanged.
+
+---
+
+## v7.2.0 — Precision advisory and security hardening batch
+
+**Released: September 7, 2026** · [GitHub Release ↗](https://github.com/QWED-AI/qwed-verification/releases/tag/v7.2.0) · [GitHub PR #362](https://github.com/QWED-AI/qwed-verification/pull/362)
+
+> v7.2.0 unifies the precision advisory capability and the security hardening batch across all SDKs. One additive capability — an advisory flag for binary floating-point constants in math and stats verification — plus fail-closed fixes: bounded engine-call waits, sandbox containment, and event-loop offload. The release is a semver minor with no breaking wire changes.
+
+### Precision advisory (new capability)
+
+Math and stats verification inputs may contain binary floating-point constants (`0.1 + 0.2`, `1e9`) whose evaluation can be inexact relative to decimal arithmetic. v7.2.0 surfaces that signal as a [`DiagnosticResult` advisory](/advanced/diagnostics#advisory-checks) without ever affecting the verdict (PR #348):
+
+- **`AdvisoryCheck.float_precision()`** parses the verification source and, when float or complex constants are present, returns an advisory with `constraint_id: "precision.float-constants"` listing the offending constants and suggesting `decimal.Decimal` or SymPy exact rationals where exact arithmetic matters.
+- **`/verify/math`** attaches the advisory to the result on all branches, before trust enforcement.
+- **`StatsVerifier.verify_stats`** carries the advisory on completed analyses when the generated code uses floats — the expected shape for numpy/pandas code, so it flags without disrupting.
+- **Advisory, never a gate.** Execution-safety gates decide what may run, not what is exact. Documented inputs like `1000 * (1 + 0.05)**2` legitimately contain floats and still verify. Unparsable input returns no advisory; parse failures belong to the security gates.
+
+```json
+{
+  "developer_fields": {
+    "advisory_checks": [
+      {
+        "name": "floating-point-constants",
+        "advisory_only": true,
+        "constraint_id": "precision.float-constants",
+        "details": {
+          "constants": ["0.1", "0.2"],
+          "note": "Binary floating-point values can be inexact; results may differ from exact decimal arithmetic.",
+          "suggestion": "Use decimal.Decimal or SymPy exact rationals (sympy.Rational) where exact arithmetic matters."
+        }
+      }
+    ]
+  }
+}
+```
+
+### Engine-call bounds (PR #354)
+
+Every engine-call wait is now bounded so a single request cannot stall or exhaust the service:
+
+- **SymPy compute-cost gate.** The safe expression parser adds a computational-cost layer: integer-literal cap (10^300), static exponent bound (10^4), exact-expansion bounds on `factorial`/`binomial` calls, caret-chain fold bounds, and a nested-power base-magnitude budget. Expressions like `2**factorial(10000)` or `((9**9)**9999)**9999` are rejected before they can reach SymPy's eager exact expansion. All cost comparisons use exact arithmetic, never binary floats.
+- **Provider HTTP timeouts.** All six LLM provider clients are pinned to a 30-second timeout with zero SDK-level retries. The previous SDK defaults allowed roughly 30 minutes per stalled call. Retry policy belongs to the caller.
+- **Stats upload cap.** `/verify/stats` gains a byte-counting body-limit middleware with a 30-second read deadline and an in-flight concurrency cap, a 10 MB file cap with header preflight, and an early abort at 1 million cells.
+
+### Sandbox containment (PR #351)
+
+The Docker code-execution sandbox can no longer leak host resources (CWE-400/401):
+
+- **Log rotation and process caps.** Sandbox containers run with json-file log rotation (10 MB, single file) and `pids_limit=128`.
+- **Guaranteed container removal.** Containers are force-removed in a `finally` block covering the whole post-creation lifecycle, with create-then-start ordering so start failures cannot leak, one retry for transient daemon races, and a warn-only fallback so cleanup failure never discards a valid verification result.
+- **Result size caps.** `result.json` is capped at 2 MB both inside the container wrapper (streamed, aborts at cap) and at host read-back before parsing. `observed_result` and every `VerificationLog.result` site are bounded by a shared pre-encode traversal with per-string caps, an aggregate budget, and cycle markers, and remain valid JSON for the audit integrity verifier.
+
+### Event-loop offload (PR #352)
+
+`/verify/consensus` and `/verify/stats` declared `async def` but ran synchronous verification chains inline on the event loop, so a single low-rate tenant could stall the whole service:
+
+- **Consensus** now awaits an async path with a per-call executor sized to the engine list, one aggregate deadline, and per-engine timeouts. Timed-out, errored, or circuit-open engines degrade to partial `BLOCKED` results with correct circuit-breaker recording instead of hanging the request.
+- **Stats** offloads CSV parsing and the verification chain to a worker thread, and every Docker daemon call is bounded at 30 seconds.
+
+### Version bumps
+
+| Surface | From | To |
+|---|---|---|
+| `qwed` (PyPI) | `7.1.0` | `7.2.0` |
+| `qwed_sdk` (Python) | `7.1.0` | `7.2.0` |
+| `@qwed-ai/sdk` (npm) | `7.1.0` | `7.2.0` |
+| `qwed` (crates.io) | `7.1.0` | `7.2.0` |
+| API version marker | `7.1.0` | `7.2.0` |
+
+### Included PRs
+
+| PR | Summary |
+|---|---|
+| [#348](https://github.com/QWED-AI/qwed-verification/pull/348) | Advisory flag for binary floating-point constants |
+| [#351](https://github.com/QWED-AI/qwed-verification/pull/351) | Sandbox containment: log rotation, pids_limit, container removal, result size caps |
+| [#352](https://github.com/QWED-AI/qwed-verification/pull/352) | Consensus and stats verification offloaded from the event loop |
+| [#354](https://github.com/QWED-AI/qwed-verification/pull/354) | Bounded engine-call waits: sympy compute-cost gate, provider timeouts, stats upload cap |
+| [#362](https://github.com/QWED-AI/qwed-verification/pull/362) | v7.2.0 release preparation |
+
+The v7.2.0 release also rolls up the security fixes released individually since v7.1.0. See the entries below for the [metrics operator allowlist](/changelog-archive-v7-0#qwed-verification-—-all-tenant-metrics-restricted-to-explicit-platform-operators-security-release), the [math parser and sandbox gate hardening](/changelog-archive-v7-0#qwed-verification-—-structural-math-parser-and-sandbox-gate-hardening-security-release), and the [API-key lookup migration](/changelog-archive-v7-0#qwed-verification-—-api-key-lookup-migration-and-per-ip-auth-throttling).
+
+### Upgrading
+
+No action required for the changes in this entry: the precision advisory is additive, and the hardening fixes restore intended behavior with no wire changes. Requests that previously stalled or over-consumed resources — unbounded exponent expressions, oversized stats uploads, oversized sandbox results — now return `BLOCKED` or `413`-class rejections instead. If you upgrade from v7.1.0 directly, also review the API-key migration notes in the [September 2 entry](/changelog-archive-v7-0#qwed-verification-—-api-key-lookup-migration-and-per-ip-auth-throttling).
+
+---
+
+Newer entries: [Changelog](/changelog). All archives are listed at the [end of the changelog](/changelog).
