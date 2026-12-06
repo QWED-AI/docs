@@ -598,8 +598,17 @@ print(result.message)
 Run compliance checks proactively in the browser or frontend.
 
 <Warning>
-  **`TaxPreFlight.audit` does not fail closed yet ([qwed-tax #71](https://github.com/QWED-AI/qwed-tax/issues/71)).** Unlike the Python `TaxPreFlight`, it ignores `action` and returns `allowed: true` when none of its checks runs, including for `{}`. It does not compare a missing or falsy `worker_type`, it counts an omitted transaction count as 0, and it reads worker facts that show an employee indicator but meet neither employee rule as a contractor, where the Python guard reports them as ambiguous. Treat `allowed: true` as "no check failed", not as a verification, and always pass `worker_type` and the transaction count.
+  **`@qwed-ai/tax` 0.3.0 and earlier do not fail closed ([qwed-tax #71](https://github.com/QWED-AI/qwed-tax/issues/71)).** In those versions `TaxPreFlight.audit` ignores `action` and returns `allowed: true` when none of its checks runs, including for `{}`. It also skips a missing or falsy `worker_type`, counts an omitted transaction count as 0, and reads mixed worker facts as a contractor. The fix is merged and ships in the next npm release; the rest of this section describes that version.
 </Warning>
+
+From the next npm release, `TaxPreFlight.audit(intent)` fails closed:
+
+- The intent must be an object. `null`, a string or an array blocks.
+- `action` is required. It must be `hire` (aliases `hire_worker`, `worker_classification`) or `economic_nexus` (aliases `sales_tax_check`, `sales_tax_assessment`). Case and surrounding ASCII whitespace are ignored, and a space reads as `_`. A missing or other action blocks, so `{}` blocks.
+- The action's check runs first. The other check also runs when its own fields are present: classification for `worker_type` or `worker_facts`, and nexus for `sales_data`, `claimed_collects_tax` or `tax_decision` (not `state`, which a hire intent may carry). Every check that runs must pass. The Python `TaxPreFlight` runs only the action's check, so the TypeScript SDK is stricter here.
+- The result is `{ allowed, blocks, checks_run }`. `checks_run` lists the checks that started, the action's first. It is empty when the intent is refused before a check is chosen.
+- Only the intent's own properties count, and each field is read once. A field that cannot be read (a throwing getter or proxy) blocks with `"The intent could not be read."`. A field changed during the audit blocks with `"The intent changed while it was audited."`. A `Proxy` whose descriptor trap changes the intent while it runs is outside this guarantee.
+- Classification follows the Python contract: the three facts must be booleans, mixed facts are ambiguous and block, and `worker_type` must be in the Python claim vocabulary.
 
 ```bash
 npm install @qwed-ai/tax
@@ -625,17 +634,18 @@ if (!result.allowed) {
 
 ### Economic nexus in the TypeScript SDK
 
-`TaxPreFlight.audit` runs `NexusGuard.checkNexus` whenever the intent contains a `sales_data` key. The nexus check enforces the same structured-claim contract as the Python guard.
+With `action: "economic_nexus"`, `TaxPreFlight.audit` runs `NexusGuard.checkNexus`; it also runs it under another action when the intent has `sales_data`, `claimed_collects_tax` or `tax_decision`. The nexus check enforces the same structured-claim contract as the Python guard, and from the next npm release `audit` requires `sales_data.transactions`.
 
 **Structured claim contract.** Provide `claimed_collects_tax` as a boolean at the top level of the intent. `true` means the AI decided tax must be collected in the state, `false` means it decided no collection is required. The guard computes the state's threshold independently and verifies the boolean against the computed nexus. Non-boolean values (including strings like `"false"`) are rejected with the block reason `"Computed nexus liability only. Provide claimed_collects_tax as a boolean for deterministic verification."`.
 
-**Legacy fallback.** When the intent does not contain a `claimed_collects_tax` key, `tax_decision: 'no_tax'` is interpreted as `claimed_collects_tax: false`. This fallback applies only when the structured claim is absent. If `claimed_collects_tax` is present but non-boolean, the intent is blocked even when `tax_decision: 'no_tax'` is also set. Any `tax_decision` value other than `'no_tax'` is not interpreted. Migrate to the structured boolean; the legacy string is a compatibility path.
+**Legacy fallback.** `tax_decision: 'no_tax'` is interpreted as `claimed_collects_tax: false`. From the next npm release, a `tax_decision` that is present is read and checked even next to `claimed_collects_tax`: any value other than exactly `'no_tax'` blocks, and so does `'no_tax'` with `claimed_collects_tax: true`. If `claimed_collects_tax` is present but non-boolean, the intent is blocked even when `tax_decision: 'no_tax'` is also set. Migrate to the structured boolean; the legacy string is a compatibility path.
 
 ```typescript
 import { TaxPreFlight } from '@qwed-ai/tax';
 
 // Structured claim — over-threshold sale with a no-tax claim is blocked
 const result = TaxPreFlight.audit({
+  action: "economic_nexus",
   state: "NY",
   sales_data: { amount: 600000, transactions: 0 },
   claimed_collects_tax: false,
@@ -645,6 +655,7 @@ const result = TaxPreFlight.audit({
 
 // Non-boolean claim — rejected even though it looks like a claim
 TaxPreFlight.audit({
+  action: "economic_nexus",
   state: "NY",
   sales_data: { amount: 600000, transactions: 0 },
   claimed_collects_tax: "false",
@@ -653,6 +664,7 @@ TaxPreFlight.audit({
 
 // Legacy fallback — only used when claimed_collects_tax is absent
 TaxPreFlight.audit({
+  action: "economic_nexus",
   state: "NY",
   sales_data: { amount: 600000, transactions: 0 },
   tax_decision: "no_tax",
@@ -665,5 +677,5 @@ TaxPreFlight.audit({
 </Note>
 
 <Note>
-  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), negative `amount` or `transactions` values, and a fractional `transactions` count all fail closed with a structured block reason instead of reading as "below threshold".
+  **Malformed sales facts are blocked, not skipped.** Nexus validation runs whenever the nexus check runs and the `sales_data` key is present, including falsy or explicitly `undefined` values. `sales_data` must be an object with numeric fields. Non-string `state` values, non-finite amounts (`NaN`, `Infinity`, non-numeric strings), negative `amount` or `transactions` values, and a fractional `transactions` count all fail closed with a structured block reason instead of reading as "below threshold".
 </Note>
