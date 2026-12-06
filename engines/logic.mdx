@@ -105,7 +105,7 @@ From v13.0.0, QWED reads a decimal literal from its text as the exact fraction i
 
 QWED refuses these literals instead of reading them:
 
-- `inf`, `nan` and `sNaN`, in any spelling Python reads as a number. Earlier releases read `sNaN` as a variable name.
+- In the DSL, `inf`, `infinity`, `nan` and `sNaN`, in any letter case, with or without a sign, and `nan` or `sNaN` followed by digits. Earlier releases read `sNaN` as a variable name. In a `LogicVerifier` formula these are ordinary names, not numbers.
 - A decimal whose reduced fraction needs more than 4,000 digits in the numerator or the denominator, such as `1e-4000`. When the Python process sets a lower limit for converting integers to text, that limit applies instead.
 - Any decimal literal longer than 12,000 characters.
 
@@ -130,10 +130,10 @@ Two other methods change with it:
 
 QWED refuses two kinds of power instead of deciding them:
 
-- `0 ** 0` written with two numbers, as `0 ** -1` already was. Earlier releases worked it out as `1`.
+- `0 ** 0` written with two whole numbers, as `0 ** -1` already was. Earlier releases worked it out as `1`.
 - A power whose exponent is a `Real` term rather than a number, unless its base is positive: a positive number, or a term Z3 simplifies to a positive value, such as `2 ** 0.5`. Write the exponent as a number, make it an `Int`, or make the base positive.
 
-`LogicVerifier.verify_logic()` reports a refused power as `BLOCKED` with `constraint_id: "logic_verifier.invalid_constraint"`. In the DSL, `verify_from_dsl()` and `prove_from_dsl()` return `ERROR`.
+`LogicVerifier.verify_logic()` reports `0 ** 0` and a refused `Real` exponent as `BLOCKED` with `constraint_id: "logic_verifier.invalid_constraint"`, and `0 ** -1` as `BLOCKED` with `constraint_id: "logic_verifier.execution_error"`. In the DSL, `verify_from_dsl()` and `prove_from_dsl()` return `ERROR`.
 
 ### Examples
 
@@ -193,7 +193,6 @@ print(check(verifier.verify_from_dsl("(AND (GT x 10) (LT x 5))")))   # None: x c
 From v13.0.0, `prove_from_dsl` compiles the premises and the claim separately, so `(IMPLIES premises claim)` is an entailment: the claim must be definitely true wherever the premises are (see [Undefined terms](#undefined-terms)). These inputs also stop the proof:
 
 - A premise or claim that is not a Boolean formula, such as `(PLUS x 1)`, returns `ERROR`.
-- A variable with one sort in the premises and another in the claim returns `ERROR`.
 - A premise program that only declares variables returns `BLOCKED` with `constraint_id: "dsl_logic_verifier.no_constraint"`.
 
 ```python
