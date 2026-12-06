@@ -838,6 +838,10 @@ result = guard.verify_setoff(
 ```
 
 <Note>
+  **Fails closed on non-text sources.** A `loss_source` or `profit_source` that is not text returns `verified: False` with an `INVALID_INPUT` trace instead of raising. A `str` subclass is read as its plain text.
+</Note>
+
+<Note>
   **Fails closed on unknown source strings.** The guard no longer relies on substring matching (the previous `"intraday" in source` check treated everything else as non-speculative). Source names outside the known vocabulary return `{"verified": False, "error": "Unrecognized loss source '<X>'. Known sources: ..."}` with a `fix` hint. Normalize agent output to one of the recognized names before calling.
 </Note>
 
