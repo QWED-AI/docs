@@ -3,9 +3,7 @@ title: "Changelog Archive: v7.0.0 to v7.1.0"
 description: "Archived QWED release notes from v7.0.0 to v7.1.0: DiagnosticResult engine conformance and the Verification Context v1.0 rollout."
 ---
 
-Older changelog entries. See [Changelog](/changelog) for recent releases.
-
-Jump to: [v7.1.0](#v7-1-0-—-verification-context-v1-0-rollout) · [v7.0.0](#v7-0-0-—-full-diagnosticresult-engine-conformance)
+Older changelog entries. See [Changelog](/changelog) for recent releases. The list on the right names every entry on this page.
 
 ---
 
@@ -207,36 +205,6 @@ An LLM can no longer "verify" its own nexus decision by phrasing it in text — 
 If your agent relied on `verify()` passing with no guards, or on responses in unrecognized tool-call shapes passing as "no tool calls", those calls now block. Configure the guards you need and emit tool calls in a recognized envelope.
 
 See the [guards reference](/open-responses/guards) and [troubleshooting](/open-responses/troubleshooting) for the updated contracts.
-
----
-
-**Released: August 31, 2026** · [GitHub PR #62](https://github.com/QWED-AI/qwed-tax/pull/62)
-
-> Economic nexus verification now fails closed unless the caller provides an explicit `claimed_collects_tax` boolean. Free-form `tax_decision` / `llm_decision` text is no longer interpreted as a verification claim — free-form model output cannot be a verification substrate.
-
-### What changed
-
-- **`NexusGuard.check_nexus_liability`** — Gains a keyword-only `claimed_collects_tax: bool` parameter. The guard computes the state's threshold independently and verifies the boolean against the computed nexus. When the parameter is omitted, the guard returns `{"verified": False, "computed_only": True, "has_nexus": <bool>, "error": "Computed nexus liability only. Provide claimed_collects_tax as a boolean for deterministic verification."}`. Non-boolean values (including truthy strings) return `verified=False` with an invalid-claim error.
-- **`llm_decision` deprecated** — The parameter is retained for positional compatibility but is never parsed. Passing it has no effect on the verdict.
-- **`TaxPreFlight` `economic_nexus` intents** — The required claim field changed from `tax_decision` (string) to `claimed_collects_tax` (boolean). Intents that still send `tax_decision` are blocked as incomplete claims before `NexusGuard` runs.
-
-### Breaking changes
-
-<Warning>
-  Callers that previously passed a free-form decision string — `check_nexus_liability(state, sales, count, llm_decision="No tax needed")` or a `TaxPreFlight` intent with `"tax_decision": "No tax needed"` — now receive a fail-closed result instead of a verified verdict. Translate the AI's decision into an explicit boolean before calling:
-
-  ```python
-  # Before
-  guard.check_nexus_liability("NY", 600000, 10, llm_decision="No tax needed")
-
-  # After
-  guard.check_nexus_liability("NY", 600000, 10, claimed_collects_tax=False)
-  ```
-</Warning>
-
-### What this means for you
-
-An LLM can no longer "verify" its own nexus decision by phrasing it in text — the claim must be a machine-checkable boolean that the guard compares against the deterministically computed threshold. See [NexusGuard](/tax/guards#nexusguard-economic-nexus) for the full parameter contract and [TaxPreFlight integration](/tax/integration#economic-nexus-requires-an-explicit-boolean-claim) for the intent migration.
 
 ---
 
@@ -521,4 +489,4 @@ If you only consume the high-level SDK clients and gate on `admission` / `develo
 
 ---
 
-Newer entries: [Changelog](/changelog). All archives are listed at the [end of the changelog](/changelog).
+Newer entries: [Changelog](/changelog). Every archive page is listed under [Older entries](/changelog#older-entries).
