@@ -5,7 +5,36 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
+Jump to: [Kubernetes Secret template and ConfigMap deployment](#qwed-verification-—-kubernetes-secret-template-is-secret-yaml-example-and-the-configmap-names-no-model) · [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
+
+---
+
+## QWED Verification — Kubernetes Secret template is secret.yaml.example, and the ConfigMap names no model
+
+**v13.0.0** · [GitHub PR #679](https://github.com/QWED-AI/qwed-verification/pull/679) · [GitHub PR #680](https://github.com/QWED-AI/qwed-verification/pull/680) · [Issue #182](https://github.com/QWED-AI/qwed-verification/issues/182) · [Issue #184](https://github.com/QWED-AI/qwed-verification/issues/184)
+
+> The repository tracked `deploy/kubernetes/secret.yaml` although its `.gitignore` ignores that path, so the ignore rule protected nothing: git committed a filled-in copy like any other change. The template is now `deploy/kubernetes/secret.yaml.example`.
+
+### What changed
+
+- **The Secret template has a new name.** `kubectl apply -f deploy/kubernetes/` reads only `.yaml`, `.yml` and `.json` files, so it no longer applies the template.
+- **The filled-in copy lives outside the checkout.** The template's header copies it with `cp -n` to `../qwed-secret.yaml`, runs `chmod 600` on the copy, and applies the copy after the directory. `cp -n` leaves an existing filled-in copy as it is, and switching releases does not touch it. Git still ignores `deploy/kubernetes/secret.yaml`.
+- **Optional values are marked.** The template no longer calls every value required: `QWED_SIGNING_KEY` is optional, and only the key of the provider in use is needed.
+- **A cluster keeps its Secret.** `kubectl apply` does not delete the existing `qwed-secrets` Secret.
+- **The ConfigMap names no model.** `deploy/kubernetes/configmap.yaml` now ships `AZURE_OPENAI_DEPLOYMENT` empty, since QWED names no model of its own. While it is empty, the server starts and passes its probes, and each request that needs the model returns `UNVERIFIABLE`. Once the Azure key, endpoint and API version are set, that message names `AZURE_OPENAI_DEPLOYMENT`. Pods read the ConfigMap when they start, so a change takes effect after `kubectl rollout restart deployment/qwed-core -n qwed`. ([#680](https://github.com/QWED-AI/qwed-verification/pull/680))
+- **The repository checks itself.** A test fails when the repository tracks a file its `.gitignore` ignores, and the repository's own secret scan also reads the deployment templates and TOML and INI files.
+
+<Warning>
+**Checkouts with a filled-in `deploy/kubernetes/secret.yaml`.** Before: operators filled in the tracked `deploy/kubernetes/secret.yaml`. After: git refuses to pull while that file has local changes, staged or not. To migrate:
+
+1. Save the working copy, and a staged version if it differs, outside the checkout where only you can read them, without overwriting an earlier backup. `git show :deploy/kubernetes/secret.yaml` writes the staged version to standard output, so redirect it into such a file rather than to the terminal.
+2. Run `git restore --source=HEAD --staged --worktree deploy/kubernetes/secret.yaml`, then pull.
+3. Move your values into a copy of `secret.yaml.example` outside the checkout.
+
+Do not keep a filled-in copy at `deploy/kubernetes/secret.yaml` if you check out older releases. They track that path with empty values, and git overwrites an ignored file that the checked-out release tracks (`git checkout --no-overwrite-ignore` refuses instead).
+</Warning>
+
+See [Kubernetes deployment](/advanced/deployment#kubernetes-deployment).
 
 ---
 
