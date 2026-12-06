@@ -22,7 +22,7 @@ Jump to: [MCPPoisonGuard meta-schema addresses](#qwed-verification-—-mcppoison
 - **Every other value is read.** The guard scans any other `$schema` value like any other string, and a skipped value still counts towards the depth and size limits.
 
 <Warning>
-**Tool definitions with another json-schema.org address in `$schema`.** Before: `MCPPoisonGuard` passed any json-schema.org address in `$schema`. After: an address JSON Schema has not published, including a dialect it publishes later, fails with an `UNAUTHORIZED_URL` flag. To accept one, add `json-schema.org` to `allowed_domains`; the guard still scans the value for injection patterns.
+**Tool definitions with another json-schema.org address in `$schema`.** Before: `MCPPoisonGuard` passed any json-schema.org address in `$schema` whose path held only letters, digits, `.`, `_`, `/` and `-`. After: an address JSON Schema has not published, including a dialect it publishes later, fails with an `UNAUTHORIZED_URL` flag. To accept one, include `json-schema.org` in the `allowed_domains` list you pass, which replaces the default list; the guard still scans the value for injection patterns.
 </Warning>
 
 See [JSON Schema meta-schema addresses](/sdks/guards#json-schema-meta-schema-addresses).
