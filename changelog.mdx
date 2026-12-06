@@ -11,18 +11,18 @@ Jump to: [SQL refuses PostgreSQL operators that are not built in](#qwed-verifica
 
 ## QWED Verification — SQL refuses PostgreSQL operators that are not built in
 
-**Unreleased** · [GitHub PR #712](https://github.com/QWED-AI/qwed-verification/pull/712)
+**v13.0.0** · [GitHub PR #712](https://github.com/QWED-AI/qwed-verification/pull/712)
 
 > In PostgreSQL, an operator runs a function, and an extension or any schema can define a new one (pgvector defines `<=>` and `<%>`). sqlglot reads several of these names as built-in comparisons, such as `==` as `=`, `<%>` as `<` and `>`, and, before 30.36.0, `<=>` as null-safe equality, so `/verify/sql` and `SQLGuard` admitted them. sqlglot 30.36.0 also parses BigQuery's `ST_GEOGFROMGEOJSON` and the `CURRENT_PATH` of Databricks and Trino into function kinds QWED had not classified.
 
 ### What changed
 
-- **Operators that are not built in are refused.** In PostgreSQL, Redshift, Materialize and RisingWave, `SQLVerifier`, `SQLGuard` and the SQL check in `CodeVerifier` now read each operator name from the query text as PostgreSQL does, on every sqlglot version. They refuse a name PostgreSQL does not have built in. `/verify/sql` reports it as `sql_verifier.unknown_function` and `SQLGuard` as `UNKNOWN_FUNCTION_BLOCKED`. Strings, quoted names and comments are not read as operators.
+- **Operators that are not built in are refused.** In PostgreSQL, Redshift, Materialize and RisingWave, `SQLVerifier`, `SQLGuard` and the SQL check in `CodeVerifier` now read each operator name from the query text as PostgreSQL does, on every sqlglot version. They refuse a name PostgreSQL does not have built in. `/verify/sql` reports it as `sql_verifier.unknown_function` and `SQLGuard` as `UNKNOWN_FUNCTION_BLOCKED`. Strings, quoted names and comments are not read as operators. The check reads operator names only: a built-in name such as `<->` is admitted even when an extension defines it for its own types, and the extension's function then runs.
 - **`OPERATOR(op)` without a schema is refused.** `OPERATOR(public.op)` already was. Only `OPERATOR(pg_catalog.op)`, written exactly so, counts as built in.
 - **Bind markers.** A JDBC `?` placed directly after an operator is a value when nothing that can begin an operand follows it, as in `id=?` or `id=? AND name=?`. A psycopg `%s` placed directly after an operator is not: PostgreSQL reads `id=%s` as the operator `=%` applied to a column `s`, so QWED refuses it. `id = %s`, with a space, is admitted.
-- **`<=>` keeps its meaning in other dialects.** In MySQL, Spark, Hive and ClickHouse it is null-safe equality, and in DuckDB a cosine distance. Both are built in and admitted. A filter widened with `1 <=> 1` is refused in every dialect.
+- **`<=>` keeps its meaning in other dialects.** In MySQL, Spark, Hive and ClickHouse it is null-safe equality, and in DuckDB a cosine distance. Both are built in and admitted. `/verify/sql` does not admit a filter widened with `1 <=> 1` in any dialect. `SQLGuard` does not check for filters that are always true.
 - **`ST_GEOGFROMGEOJSON` is admitted in BigQuery.** `ST_GEOGFROMGEOJSON(text[, make_valid])` builds a geography from GeoJSON text, so `/verify/sql` and `SQLGuard` admit it when the dialect is BigQuery, on sqlglot 30.36.0 and on older releases.
-- **`CURRENT_PATH` is admitted in Databricks and Trino on sqlglot 30.36.0.** This includes Athena, which sqlglot builds on Trino. Older sqlglot reads `CURRENT_PATH()` as a call by name and refuses it, as before, and reads a bare `CURRENT_PATH` as a column name.
+- **`CURRENT_PATH` is admitted in Databricks and Trino on sqlglot 30.36.0.** This includes Athena, which sqlglot builds on Trino. Older sqlglot reads `CURRENT_PATH()` as a call by name and refuses it, as before, and reads a bare `CURRENT_PATH` as a column name. The server's pinned requirements use sqlglot 30.35.0, so the server image still refuses `CURRENT_PATH()`.
 - **Both functions stay refused in every other dialect.** There, a bare call runs whatever routine the database holds under that name.
 - **`SQLGuard` writes `normalized_query` in the query's own dialect.** It returns that text when it reads back as the same query, and otherwise the text it checked. sqlglot's generic writer dropped BigQuery's `make_valid =>`, added brackets to `CURRENT_PATH` that Trino refuses, and failed on ClickHouse's `FINAL`. SQLite's writer turns `CAST(x AS DATE)` into `DATE(x)`, which returns text instead of a number, so `SQLGuard` returns the checked `CAST` there.
 
