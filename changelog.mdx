@@ -5,7 +5,27 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [SQL refuses PostgreSQL operators that are not built in](#qwed-verification-—-sql-refuses-postgresql-operators-that-are-not-built-in) · [MCPPoisonGuard meta-schema addresses](#qwed-verification-—-mcppoisonguard-skips-only-the-meta-schema-addresses-json-schema-publishes) · [Python 3.15 images and CrossHair 0.0.114](#qwed-verification-—-docker-images-run-python-3-15-and-the-crosshair-sandbox-runs-crosshair-0-0-114) · [Kubernetes Secret template and ConfigMap deployment](#qwed-verification-—-kubernetes-secret-template-is-secret-yaml-example-and-the-configmap-names-no-model) · [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
+Jump to: [MCPPoisonGuard meta-schema addresses](#qwed-verification-—-mcppoisonguard-skips-only-the-meta-schema-addresses-json-schema-publishes) · [SQL refuses PostgreSQL operators that are not built in](#qwed-verification-—-sql-refuses-postgresql-operators-that-are-not-built-in) · [Python 3.15 images and CrossHair 0.0.114](#qwed-verification-—-docker-images-run-python-3-15-and-the-crosshair-sandbox-runs-crosshair-0-0-114) · [Kubernetes Secret template and ConfigMap deployment](#qwed-verification-—-kubernetes-secret-template-is-secret-yaml-example-and-the-configmap-names-no-model) · [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
+
+---
+
+## QWED Verification — MCPPoisonGuard skips only the meta-schema addresses JSON Schema publishes
+
+**Unreleased** · [GitHub PR #723](https://github.com/QWED-AI/qwed-verification/pull/723) · [Issue #722](https://github.com/QWED-AI/qwed-verification/issues/722)
+
+> `MCPPoisonGuard` skipped any `$schema` value at json-schema.org whose path held only letters, digits, `.`, `_`, `/` and `-`. An instruction written into that path, with hyphens or underscores for spaces, was never read, and the tool definition passed.
+
+### What changed
+
+- **Only published addresses are skipped.** `verify_tool_definition` skips `https://json-schema.org/schema` and the `schema` and `hyper-schema` addresses of `draft-03`, `draft-04`, `draft-06`, `draft-07`, `draft/2019-09` and `draft/2020-12`, over `http` or `https`, with or without a trailing `#`.
+- **Only under a key that is exactly `$schema`.** The guard had also skipped such an address under any key ending in `$schema`, such as `vendor$schema`.
+- **Every other value is read.** The guard scans any other `$schema` value like any other string, and a skipped value still counts towards the depth and size limits.
+
+<Warning>
+**Tool definitions with another json-schema.org address in `$schema`.** Before: `MCPPoisonGuard` passed any json-schema.org address in `$schema` whose path held only letters, digits, `.`, `_`, `/` and `-`. After: an address JSON Schema has not published, including a dialect it publishes later, fails with an `UNAUTHORIZED_URL` flag. To accept one, include `json-schema.org` in the `allowed_domains` list you pass, which replaces the default list; the guard still scans the value for injection patterns.
+</Warning>
+
+See [JSON Schema meta-schema addresses](/sdks/guards#json-schema-meta-schema-addresses).
 
 ---
 
@@ -31,26 +51,6 @@ Jump to: [SQL refuses PostgreSQL operators that are not built in](#qwed-verifica
 </Warning>
 
 See [PostgreSQL operators](/engines/sql#postgresql-operators).
-
----
-
-## QWED Verification — MCPPoisonGuard skips only the meta-schema addresses JSON Schema publishes
-
-**Unreleased** · [GitHub PR #723](https://github.com/QWED-AI/qwed-verification/pull/723) · [Issue #722](https://github.com/QWED-AI/qwed-verification/issues/722)
-
-> `MCPPoisonGuard` skipped any `$schema` value at json-schema.org whose path held only letters, digits, `.`, `_`, `/` and `-`. An instruction written into that path, with hyphens or underscores for spaces, was never read, and the tool definition passed.
-
-### What changed
-
-- **Only published addresses are skipped.** `verify_tool_definition` skips `https://json-schema.org/schema` and the `schema` and `hyper-schema` addresses of `draft-03`, `draft-04`, `draft-06`, `draft-07`, `draft/2019-09` and `draft/2020-12`, over `http` or `https`, with or without a trailing `#`.
-- **Only under a key that is exactly `$schema`.** The guard had also skipped such an address under any key ending in `$schema`, such as `vendor$schema`.
-- **Every other value is read.** The guard scans any other `$schema` value like any other string, and a skipped value still counts towards the depth and size limits.
-
-<Warning>
-**Tool definitions with another json-schema.org address in `$schema`.** Before: `MCPPoisonGuard` passed any json-schema.org address in `$schema` whose path held only letters, digits, `.`, `_`, `/` and `-`. After: an address JSON Schema has not published, including a dialect it publishes later, fails with an `UNAUTHORIZED_URL` flag. To accept one, include `json-schema.org` in the `allowed_domains` list you pass, which replaces the default list; the guard still scans the value for injection patterns.
-</Warning>
-
-See [JSON Schema meta-schema addresses](/sdks/guards#json-schema-meta-schema-addresses).
 
 ---
 
