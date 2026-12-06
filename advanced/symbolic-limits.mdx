@@ -24,13 +24,21 @@ The container has no network, a read-only root filesystem, no host mounts, and a
 pip install "qwed[symbolic]"
 
 # From a qwed-verification checkout
-docker build -t qwed-crosshair-sandbox:0.0.101 docker/crosshair-sandbox
+docker build -t qwed-crosshair-sandbox:0.0.114 docker/crosshair-sandbox
 ```
+
+crosshair-tool publishes Linux wheels for x86-64 only, and the image has no compiler, so the build fails on an ARM64 host. On ARM64, add `--platform linux/amd64`. Docker must be able to emulate x86-64:
+
+```bash
+docker build --platform linux/amd64 -t qwed-crosshair-sandbox:0.0.114 docker/crosshair-sandbox
+```
+
+v13.0.0 and later build the image with CrossHair 0.0.114 on Python 3.15 and look for the tag `qwed-crosshair-sandbox:0.0.114`. v12.0.0 and earlier look for `qwed-crosshair-sandbox:0.0.101`. When you upgrade, build the image again under the new tag or set `QWED_CROSSHAIR_IMAGE`. Until then, symbolic verification returns `BLOCKED`.
 
 QWED never pulls the image at runtime. To use a different tag, set `QWED_CROSSHAIR_IMAGE`:
 
 ```bash
-export QWED_CROSSHAIR_IMAGE=registry.internal/qwed-crosshair-sandbox:0.0.101
+export QWED_CROSSHAIR_IMAGE=registry.internal/qwed-crosshair-sandbox:0.0.114
 ```
 
 If any prerequisite is missing, `verify_code()` returns `BLOCKED` with `constraint_id = "symbolic_verifier.runtime_unavailable"`:
