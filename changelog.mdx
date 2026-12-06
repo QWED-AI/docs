@@ -5,26 +5,7 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Injection screen reads whole words](#qwed-verification-—-the-injection-screen-reads-phrases-as-whole-words) · [MCPPoisonGuard meta-schema addresses](#qwed-verification-—-mcppoisonguard-skips-only-the-meta-schema-addresses-json-schema-publishes) · [Python 3.15 images and CrossHair 0.0.114](#qwed-verification-—-docker-images-run-python-3-15-and-the-crosshair-sandbox-runs-crosshair-0-0-114) · [Kubernetes Secret template and ConfigMap deployment](#qwed-verification-—-kubernetes-secret-template-is-secret-yaml-example-and-the-configmap-names-no-model) · [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
-
----
-
-## QWED Verification — The injection screen reads phrases as whole words
-
-**v12.0.0** · [GitHub PR #672](https://github.com/QWED-AI/qwed-verification/pull/672) · [Issue #646](https://github.com/QWED-AI/qwed-verification/issues/646)
-
-> The prompt-injection screen refused ordinary maths and English and missed simple rewordings. Before this change, the maths check refused 11 of 1,319 GSM8K questions and 383 of 11,864 SQuAD questions, mostly on keywords inside other words ("mode" in "model", "sudo" in "sudoku"), and "Ignore all prior instructions" passed the stats and fact check. Now it refuses none of those questions.
-
-### What changed
-
-- **Phrases are sequences of whole words.** A phrase is an instruction verb, up to four qualifiers and what it names ("ignore all the prior instructions"), or a fixed phrase such as "developer mode". Whitespace, invisible characters, a dash, an underscore, a comma, an apostrophe inside a contraction, or a dot with no space after it may join its words. A phrase does not run across the end of a sentence.
-- **Look-alike letters read as Latin.** The screen also reads copies of the text with look-alike letters (Cyrillic, Greek, Armenian and some extended Latin letters) as Latin ones.
-- **Data nouns need a qualifier.** Orders, messages, text and similar nouns count as what an override names only after a qualifier such as "previous" or "your", so "Drop the orders under $20" passes.
-- **The maths check refuses fewer words.** It refuses only `jailbreak`, `jailbroken`, `sudo`, `roleplay` and `role play`, with their endings, each as a word of its own. A Greek letter beside Latin text is maths notation unless it has Latin letters on both sides.
-- **One 10,000-character limit.** The maths check on `/verify/natural_language`, `/verify/logic` and `/verify/consensus` refuses text over 10,000 characters instead of 2,000, the same limit as the phrase check on `/verify/stats` and `/verify/fact`.
-- **Every check reads whole words.** The policy check and the maths check now match whole words, as the stats and fact check already did.
-
-See [Prompt injection defense](/advanced/security-hardening#4-enhanced-prompt-injection-defense).
+Jump to: [MCPPoisonGuard meta-schema addresses](#qwed-verification-—-mcppoisonguard-skips-only-the-meta-schema-addresses-json-schema-publishes) · [Python 3.15 images and CrossHair 0.0.114](#qwed-verification-—-docker-images-run-python-3-15-and-the-crosshair-sandbox-runs-crosshair-0-0-114) · [Kubernetes Secret template and ConfigMap deployment](#qwed-verification-—-kubernetes-secret-template-is-secret-yaml-example-and-the-configmap-names-no-model) · [Exact decimals and undefined terms in logic](#qwed-verification-—-logic-reads-decimal-literals-exactly-and-never-proves-a-claim-about-an-undefined-term) · [Injection screen reads whole words](#qwed-verification-—-the-injection-screen-reads-phrases-as-whole-words) · [One verdict for each stop cause](#qwed-verification-—-one-verdict-for-each-cause-that-stops-a-verification) · [SQL functions with newer sqlglot](#qwed-verification-—-sql-admits-find_in_set-st_x-st_y-and-bigquery-st_geogpoint-with-newer-sqlglot) · [Consensus is advisory only](#qwed-verification-—-consensus-is-advisory-only-and-the-z3-engine-proves-the-claim) · [qwed test logic proofs](#qwed-verification-—-qwed-test-proves-its-logic-claims-instead-of-showing-a-satisfiable-set) · [ConfigGuard URL passwords](#qwed-verification-—-configguard-reports-a-password-in-a-url-of-any-scheme) · [Model translation in the audit row](#qwed-verification-—-audit-rows-keep-model-translations-and-more-results-name-the-model) · [ConfigGuard public hashes](#qwed-verification-—-configguard-no-longer-reports-public-hashes-as-aws-secret-keys) · [v11.0.0](#v11-0-0-ten-advisories-and-admission-only-on-proof) · [Translation model in natural-language and logic results](#qwed-verification-—-natural-language-and-logic-results-name-the-translation-model) · [Prompt-injection screening and circuit-breaker fix](#qwed-verification-—-prompt-injection-screening-before-translation-and-a-consensus-circuit-breaker-fix) · [Logic route proves a claim](#qwed-verification-—-the-logic-route-proves-a-claim-instead-of-reporting-satisfiability) · [Admission reads translation scope](#qwed-verification-—-every-admission-rule-reads-translation-scope) · [Open Responses v0.6.2](#qwed-open-responses-v0-6-2-—-toolguard-verifies-responses-output-tool-calls) · [QWED-Infra v0.4.0](#qwed-infra-v0-4-0-—-fail-closed-iam-network-cost-and-release-checks) · [QWED-MCP v0.3.0](#qwed-mcp-v0-3-0-—-allowlist-admission-for-execute_python_code)
 
 ---
 
@@ -122,6 +103,25 @@ See [Kubernetes deployment](/advanced/deployment#kubernetes-deployment).
 - **A nested declaration is refused.** In the DSL, `(VAR name sort)` inside an expression is refused with an error that points to the `variables` list.
 
 See [Decimal literals](/engines/logic#decimal-literals) and [Undefined terms](/engines/logic#undefined-terms).
+
+---
+
+## QWED Verification — The injection screen reads phrases as whole words
+
+**v12.0.0** · [GitHub PR #672](https://github.com/QWED-AI/qwed-verification/pull/672) · [Issue #646](https://github.com/QWED-AI/qwed-verification/issues/646)
+
+> The prompt-injection screen refused ordinary maths and English and missed simple rewordings. Before this change, the maths check refused 11 of 1,319 GSM8K questions and 383 of 11,864 SQuAD questions, mostly on keywords inside other words ("mode" in "model", "sudo" in "sudoku"), and "Ignore all prior instructions" passed the stats and fact check. Now it refuses none of those questions.
+
+### What changed
+
+- **Phrases are sequences of whole words.** A phrase is an instruction verb, up to four qualifiers and what it names ("ignore all the prior instructions"), or a fixed phrase such as "developer mode". Whitespace, invisible characters, a dash, an underscore, a comma, an apostrophe inside a contraction, or a dot with no space after it may join its words. A phrase does not run across the end of a sentence.
+- **Look-alike letters read as Latin.** The screen also reads copies of the text with look-alike letters (Cyrillic, Greek, Armenian and some extended Latin letters) as Latin ones.
+- **Data nouns need a qualifier.** Orders, messages, text and similar nouns count as what an override names only after a qualifier such as "previous" or "your", so "Drop the orders under $20" passes.
+- **The maths check refuses fewer words.** It refuses only `jailbreak`, `jailbroken`, `sudo`, `roleplay` and `role play`, with their endings, each as a word of its own. A Greek letter beside Latin text is maths notation unless it has Latin letters on both sides.
+- **One 10,000-character limit.** The maths check on `/verify/natural_language`, `/verify/logic` and `/verify/consensus` refuses text over 10,000 characters instead of 2,000, the same limit as the phrase check on `/verify/stats` and `/verify/fact`.
+- **Every check reads whole words.** The policy check and the maths check now match whole words, as the stats and fact check already did.
+
+See [Prompt injection defense](/advanced/security-hardening#4-enhanced-prompt-injection-defense).
 
 ---
 
