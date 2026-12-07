@@ -61,6 +61,7 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 
 - The signature, with an ES256 key in the JWKS, and that the verified header's `kid` names that key.
 - The issuer, and that the token has not expired (nor is used before any `nbf`).
+- That its `qwed.version` is `"1.0"`, the [format](#token-formats) of a verdict's token. In releases after v14.0.0, a token whose `qwed.version` is missing or different raises `AttestationError`.
 - That it attests a `VERIFIED` result.
 - That its `qwed.proof_hash` is the answer's `proof_ref`, so it's this answer's token.
 - When you pass `query`, that its `qwed.query_hash` is the SHA-256 of that statement. For a natural-language or logic answer, pass the translated expression the answer reports (`translated_expression` in its developer fields), not your question: the verdict covers that expression.
@@ -247,7 +248,12 @@ A token's header `typ` and its `qwed.version` claim name its format. Each format
 
 The server signs each token with its format's algorithm. When it verifies a token, it accepts only the algorithms of that token type's formats, then reads the format from the verified token and holds the token to that format's algorithm. Nothing is negotiated: a new algorithm would be a new format version beside the old one.
 
-In releases after v14.0.0, the server refuses a token with a valid signature whose `qwed.version` is missing or names no format it knows. The server has never issued such a token. The SDKs still accept ES256 only, and their checks of a verdict's token don't read `qwed.version`.
+In releases after v14.0.0, the server refuses a token with a valid signature whose `qwed.version` is missing or names no format it knows. The server has never issued such a token.
+
+In releases after v14.0.0, the SDKs check the format too:
+
+- **Python.** `verify_attestation()` and `verify_document_attestation()` look up the token's `typ` and `qwed.version` in the same format list as the server. A missing, non-text or unknown `qwed.version` raises `AttestationError` ("attestation is of a format this client does not know"). A header `alg` other than the format's algorithm raises `AttestationError` ("attestation is not signed with its format's algorithm").
+- **TypeScript, Go and Rust.** These SDKs verify a verdict's token only. They refuse a token whose `qwed.version` is missing or isn't `"1.0"`, with the error "attestation is of a format this client does not know". Each already accepted ES256 only.
 
 ### Uniform rejection error
 

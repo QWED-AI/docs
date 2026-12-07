@@ -11,7 +11,7 @@ Jump to: [Attestation formats](#qwed-verification-—-each-attestation-format-na
 
 ## QWED Verification — Each attestation format names one algorithm
 
-**Unreleased** · [GitHub PR #751](https://github.com/QWED-AI/qwed-verification/pull/751) · [Issue #736](https://github.com/QWED-AI/qwed-verification/issues/736)
+**Unreleased** · [GitHub PR #751](https://github.com/QWED-AI/qwed-verification/pull/751) · [GitHub PR #752](https://github.com/QWED-AI/qwed-verification/pull/752) · [Issue #736](https://github.com/QWED-AI/qwed-verification/issues/736)
 
 > The server wrote the signature algorithm and the hash as fixed values wherever it signed or checked a token. A token's header `typ` and its `qwed.version` claim now name its format, and each format names one algorithm, one kind of key and one hash. Both formats the server issues are ES256 with an EC P-256 key and SHA-256, so no token changes.
 
@@ -19,10 +19,15 @@ Jump to: [Attestation formats](#qwed-verification-—-each-attestation-format-na
 
 - **The server signs with the format's algorithm.** A verdict's token (`qwed-attestation+jwt`, `"1.0"`) and a Verification Context document's token (`qwed-context+jwt`, `"1.1"`) are both signed with ES256.
 - **The server holds a token to its format.** It accepts only the algorithms of the token type's known formats, then refuses a verified token whose format it doesn't know or whose algorithm isn't its format's.
-- **A new algorithm is a new format version.** The v1.1 prose spec has a new section on formats. The SDKs still accept ES256 only and don't read a verdict token's `qwed.version`.
+- **A new algorithm is a new format version.** The v1.1 prose spec has a new section on formats, and a new conformance point: a verifier refuses an attestation of a format it doesn't know.
+- **The SDKs check the format too.** The Python SDK holds a verdict's token and a document's token to their formats and to each format's one algorithm. The TypeScript, Go and Rust SDKs, which verify verdicts' tokens, refuse one whose `qwed.version` isn't `"1.0"`. Each SDK already accepted ES256 only.
 
 <Warning>
 **Tokens with no known `qwed.version`.** Before: `AttestationService.verify_attestation` didn't read `qwed.version`, so a token with a valid signature and the expected `typ` passed it whatever `qwed.version` held. A document's token still had to name `"1.1"` to sign its document. After: `verify_attestation` refuses a token whose `qwed.version` is missing or names no format the server knows, with the same `"Invalid token"` rejection as any other. The server has never issued such a token.
+</Warning>
+
+<Warning>
+**SDKs and tokens with no known `qwed.version`.** Before: the Python, TypeScript, Go and Rust SDKs checked a token's signature and `typ` and accepted any `qwed.version`. A Python document check still required `"1.1"`. After: each SDK refuses a token with a valid signature whose `qwed.version` is missing or isn't one it knows, with "attestation is of a format this client does not know". No server has issued such a token.
 </Warning>
 
 See [Token formats](/advanced/attestations#token-formats).
