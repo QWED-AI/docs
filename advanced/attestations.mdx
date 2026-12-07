@@ -236,9 +236,22 @@ A caller can't obtain a signed attestation for a claim it has no proof of. `UNVE
 
 Inside the server, `AttestationService.verify_attestation(token)` returns `(is_valid, claims, error)` and checks the token against the server's own key.
 
+### Token formats
+
+A token's header `typ` and its `qwed.version` claim name its format. Each format names exactly one signature algorithm, one kind of key and one hash:
+
+| Format | `typ` | `qwed.version` | Algorithm | Key | Hash |
+|--------|-------|----------------|-----------|-----|------|
+| Verdict | `qwed-attestation+jwt` | `"1.0"` | ES256 | EC P-256 | SHA-256 |
+| Verification Context document | `qwed-context+jwt` | `"1.1"` | ES256 | EC P-256 | SHA-256 |
+
+The server signs each token with its format's algorithm. When it verifies a token, it accepts only the algorithms of that token type's formats, then reads the format from the verified token and holds the token to that format's algorithm. Nothing is negotiated: a new algorithm would be a new format version beside the old one.
+
+In releases after v14.0.0, the server refuses a token with a valid signature whose `qwed.version` is missing or names no format it knows. The server has never issued such a token. The SDKs still accept ES256 only, and their checks of a verdict's token don't read `qwed.version`.
+
 ### Uniform rejection error
 
-Every rejection returns the same `"Invalid token"` message. The result never says *why* a token was rejected: expired, revoked, malformed, oversized, untrusted-issuer, and unsupported-external-issuer tokens all look the same from the outside.
+Every rejection returns the same `"Invalid token"` message. The result never says *why* a token was rejected: expired, revoked, malformed, oversized, unknown-format, untrusted-issuer, and unsupported-external-issuer tokens all look the same from the outside.
 
 ```python
 is_valid, claims, error = service.verify_attestation(bad_jwt)
