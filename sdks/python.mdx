@@ -272,7 +272,22 @@ All three methods are available on both `QWEDClient` and `QWEDAsyncClient` and c
 
 #### create_verification_context_from_diagnostic(diagnostic, query, verifier)
 
-Create a schema-valid Verification Context document from a [`DiagnosticResult`](/advanced/diagnostics) dict. Optional keyword arguments: `verifier_version` and `attestation_token`. A `VERIFIED` diagnostic without a valid attestation token fails closed to `BLOCKED` (fail-closed). The admission is `DENY` unless the token also signs `ADMIT`, as the `attestation` of an answer the server admitted does. The server returns a v1.1 document, signed in its `attestation` field.
+Create a schema-valid Verification Context document from a [`DiagnosticResult`](/advanced/diagnostics) dict. Optional keyword arguments: `verifier_version`, `attestation_token`, and `engine_inputs`. A `VERIFIED` diagnostic without a valid attestation token fails closed to `BLOCKED` (fail-closed). The server returns a v1.1 document, signed in its `attestation` field.
+
+The token records the server's decision but does not replace the check. For a `VERIFIED` diagnostic whose token checks out, the server runs the engine the token names again on `query`:
+
+- **The engine reproduces the verdict** (`VERIFIED`, with the `proof_ref` the token binds): the document is `VERIFIED` and names that engine as its verifier. Its admission is `ADMIT` when the token also signs `ADMIT` and the admission rule admits the fresh result, and `DENY` otherwise.
+- **The engine does not reproduce the verdict, or cannot run again**: the document is `BLOCKED` · `DENY`.
+
+The server can run only the maths, code, and SQL engines again. A `VERIFIED` answer from any other route, such as natural language, logic, stats, or an agent, gives a `BLOCKED` document. Pass what the engine had besides the statement in `engine_inputs`, with the same names its `/verify` route takes:
+
+| Engine | `engine_inputs` keys |
+|--------|----------------------|
+| SQL | `schema_ddl` (required) and `dialect` (defaults to `sqlite`) |
+| Code | `language` (defaults to `python`) |
+| Maths | `context` |
+
+No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
 ```python
 document = client.create_verification_context_from_diagnostic(
@@ -288,6 +303,21 @@ document = client.create_verification_context_from_diagnostic(
 )
 print(document["verdict"])                             # "VERIFIED"
 print(document["context"]["decision"]["admission"])    # "ADMIT"
+```
+
+For a SQL answer, send the schema the SQL engine checked the query against:
+
+```python
+document = client.create_verification_context_from_diagnostic(
+    diagnostic=sql_diagnostic,
+    query="SELECT id, total FROM orders WHERE customer_id = 42",
+    verifier="sql",
+    attestation_token=sql_token,
+    engine_inputs={
+        "schema_ddl": "CREATE TABLE orders (id INTEGER, customer_id INTEGER, total REAL)",
+        "dialect": "sqlite",
+    },
+)
 ```
 
 #### validate_verification_context(document, require_attestation=True)
