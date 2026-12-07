@@ -581,12 +581,13 @@ Work with [Verification Context](/specs/verification-context) documents from the
 | `--issuer DID` | In releases after v14.0.0. The issuer the attestation must name: the server's `QWED_ISSUER_DID` where it sets one. Default: `did:qwed:node:local` |
 | `--no-require-attestation` | Skip the attestation check. Use it for a v1.0 document, such as one `qwed context from-diagnostic` builds locally |
 
-Pass `--server` or `--jwks-file`, not both. The attestation errors are:
+Pass `--server` or `--jwks-file`, not both. In releases after v14.0.0, `--server` refuses plain `http://` to a host other than `localhost` or a loopback address. Use `https://` or `--jwks-file` instead. The attestation errors are:
 
 | `error` | Cause |
 |---------|-------|
 | `attestation_required` | The document carries no `attestation` |
 | `attestation_keys_required` | The document is signed, but you passed neither `--server` nor `--jwks-file` |
+| `attestation_keys_insecure` | In releases after v14.0.0. `--server` is plain `http://` to another machine, so the keys were not fetched |
 | `attestation_keys_unavailable` | The JWKS file could not be read, or the server's keys could not be fetched |
 | `attestation_invalid` | The attestation does not verify with those keys, or does not sign this document |
 

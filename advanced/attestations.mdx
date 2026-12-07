@@ -35,7 +35,7 @@ A [Verification Context](/specs/verification-context#version-1-1-and-the-issuer-
 
 ### With the client
 
-The client fetches the server's JWKS, caches it for five minutes, and checks the token against the answer:
+The client fetches the server's JWKS, caches it for five minutes, and checks the token against the answer. In production, [pin the server's keys](#pinned-keys) so the client doesn't fetch them:
 
 ```python
 from qwed_sdk import AttestationError
@@ -134,7 +134,46 @@ claims = verify_attestation(
 )
 ```
 
-Fetching the JWKS from the server you asked trusts that server's TLS. Pass a JWKS you pinned to verify against a known key.
+### Pinned keys
+
+By default the client fetches the keys from the server it asked, so the check is only as good as that connection. Whoever controls the connection can replace the answer, sign it with their own key and serve that key. In releases after v14.0.0, you can give the client the keys instead, and it never fetches any:
+
+```python
+import json
+
+from qwed_sdk import QWEDClient
+
+# Saved once, over a path you trust: when the server was deployed, or from
+# the public half of its QWED_SIGNING_KEY.
+#   curl https://qwed.example.com/.well-known/jwks.json > qwed-jwks.json
+with open("qwed-jwks.json") as handle:
+    client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.com", jwks=json.load(handle))
+```
+
+- A pinned client never fetches keys, not even with `refresh=True` or after no key verifies a token.
+- The client refuses a token that no pinned key verifies. After the server rotates its key, it refuses every token until you pin the new key.
+- `get_jwks()` returns a copy of the pinned keys.
+- The Python client raises `ValueError` when it's created unless the JWKS holds at least one ES256 P-256 key with a `kid`.
+
+| SDK | Pin the keys |
+|-----|--------------|
+| Python | `QWEDClient(..., jwks=...)`, `QWEDAsyncClient(..., jwks=...)` |
+| TypeScript | `jwks` in `QWEDClientOptions`. The client throws `QWEDError` `QWED-ATTEST-003` when it's created unless the JWKS holds a usable ES256 P-256 key |
+| Go | `qwed.WithJWKS(&jwks)`. An empty JWKS is accepted and refuses every token |
+| Rust | `QWEDClient::with_jwks(jwks)`. An empty JWKS is accepted and refuses every token |
+
+#### No keys over plain http from another machine
+
+In releases after v14.0.0, no SDK fetches keys over plain `http://` from a host other than `localhost` or a loopback address. The SDK refuses the fetch before it sends any request, and no option turns the refusal off. A client of a server it reaches over plain http must pin the server's keys. `https://` and `http://` to this machine are fetched as before, and the default base URL `http://localhost:8000` is one of those. The SDKs differ slightly in which loopback forms they accept: Python reads only literal loopback addresses, and TypeScript only `127.x.x.x` and `[::1]`.
+
+| SDK | Error | Check a URL yourself |
+|-----|-------|----------------------|
+| Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |
+| TypeScript | `QWEDError` `QWED-ATTEST-002` | `keyFetchRefusal(baseUrl)` |
+| Go | `ErrInsecureKeyFetch`, which wraps `ErrKeysUnavailable` | `KeyFetchRefusal(baseURL)` |
+| Rust | `AttestationError::KeysUnavailable` | `key_fetch_refusal(base_url)` |
+
+No SDK follows a redirect when it fetches keys. The Go SDK also treats any response outside 2xx as keys unavailable.
 
 ### Other SDKs
 

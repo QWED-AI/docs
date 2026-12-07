@@ -11,7 +11,7 @@ Jump to: [Attestation formats, verifier version, issuer and audience](#qwed-veri
 
 ## QWED Verification — Attestation formats name one algorithm, verdict tokens sign the verifier version and audience, and the issuer is a setting
 
-**Unreleased** · [GitHub PR #751](https://github.com/QWED-AI/qwed-verification/pull/751) · [GitHub PR #752](https://github.com/QWED-AI/qwed-verification/pull/752) · [GitHub PR #754](https://github.com/QWED-AI/qwed-verification/pull/754) · [GitHub PR #755](https://github.com/QWED-AI/qwed-verification/pull/755) · [Issue #736](https://github.com/QWED-AI/qwed-verification/issues/736) · [Issue #734](https://github.com/QWED-AI/qwed-verification/issues/734)
+**Unreleased** · [GitHub PR #751](https://github.com/QWED-AI/qwed-verification/pull/751) · [GitHub PR #752](https://github.com/QWED-AI/qwed-verification/pull/752) · [GitHub PR #754](https://github.com/QWED-AI/qwed-verification/pull/754) · [GitHub PR #755](https://github.com/QWED-AI/qwed-verification/pull/755) · [GitHub PR #758](https://github.com/QWED-AI/qwed-verification/pull/758) · [Issue #736](https://github.com/QWED-AI/qwed-verification/issues/736) · [Issue #734](https://github.com/QWED-AI/qwed-verification/issues/734) · [Issue #735](https://github.com/QWED-AI/qwed-verification/issues/735)
 
 > The server wrote the signature algorithm and the hash as fixed values wherever it signed or checked a token. A token's header `typ` and its `qwed.version` claim now name its format, and each format names one algorithm, one kind of key and one hash. Every format is ES256 with an EC P-256 key and SHA-256. A verdict's token now also signs the QWED version that decided it and the organisation it was issued for, and each deployment can name its own issuer.
 
@@ -27,6 +27,9 @@ Jump to: [Attestation formats, verifier version, issuer and audience](#qwed-veri
 - **Verdict tokens name their audience.** Every verdict token on every verification route, the agent route and every batch item signs `qwed.audience`: `org:` and the number of the organisation whose request the server answered. The claim sits under `qwed`, not in the registered `aud` claim, so released SDKs (v14.0.0 or earlier) still accept the tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
 - **An audience check in every SDK.** `audience` (Python, TypeScript), `AttestationOptions.Audience` (Go) and `.audience(...)` (Rust) refuse a token issued for another organisation, or one that names none, and compare the two exactly as written. The Python and TypeScript SDKs also refuse a token whose `qwed.audience` isn't text.
 - **`from-diagnostic` refuses another organisation's token.** `POST /verification-context/from-diagnostic` returns a `BLOCKED` document with `verification_context.attested_for_another_audience` when the token names another organisation than the caller's, before any engine runs. A token that names no audience is handled as before.
+- **SDK clients can pin the server's keys.** `jwks` (Python, TypeScript), `WithJWKS` (Go) and `with_jwks` (Rust) give a client the server's keys. A pinned client never fetches keys and refuses a token that no pinned key verifies.
+- **No keys over plain http from another machine.** Every SDK refuses to fetch keys over plain `http://` from a host other than `localhost` or a loopback address, before it sends any request (`InsecureKeyFetchError` in Python, `QWED-ATTEST-002` in TypeScript, `ErrInsecureKeyFetch` in Go, `KeysUnavailable` in Rust). No option turns the refusal off. No SDK follows a redirect when it fetches keys.
+- **`qwed context` refuses insecure `--server` URLs.** `qwed context validate` and `resolve` return `attestation_keys_insecure` for `--server` over plain http to another machine.
 
 <Warning>
 **Tokens with no known `qwed.version`.** Before: `AttestationService.verify_attestation` didn't read `qwed.version`, so a token with a valid signature and the expected `typ` passed it whatever `qwed.version` held. A document's token still had to name `"1.1"` to sign its document. After: `verify_attestation` refuses a token whose `qwed.version` is missing or names no format the server knows, with the same `"Invalid token"` rejection as any other. The server has never issued such a token.
@@ -38,6 +41,10 @@ Jump to: [Attestation formats, verifier version, issuer and audience](#qwed-veri
 
 <Warning>
 **Verdict tokens and the issuer.** Before: verdict tokens were format `"1.0"`, signed no version and named no organisation, and every deployment named the issuer `did:qwed:node:local`, with no setting to change it. After: verdict tokens are format `"1.1"` and sign `qwed.verifier_version` and `qwed.audience`. A deployment that sets `QWED_ISSUER_DID` names that issuer, so consumers must pass the same value: `issuer=` on the Python clients, `--issuer` on `qwed context validate` and `resolve`, and the issuer option of the TypeScript, Go and Rust SDKs.
+</Warning>
+
+<Warning>
+**Clients that reach the server over plain http.** Before: every SDK client fetched the server's keys from its base URL whatever its scheme and host, and no client took pinned keys. After: a client whose base URL is plain `http://` to a host other than `localhost` or a loopback address can't verify an attestation or a signed document unless it pins the server's keys. Its other requests are unchanged. Pin the keys with `jwks`, `WithJWKS` or `with_jwks`, or move the server to `https://`.
 </Warning>
 
 See [Token formats](/advanced/attestations#token-formats).
