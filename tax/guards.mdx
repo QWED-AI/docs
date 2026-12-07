@@ -245,7 +245,7 @@ The guard reads the three facts once from the dict's own storage, by real type, 
 </Warning>
 
 <Note>
-  **TypeScript SDK.** From the next npm release, the `@qwed-ai/tax` package uses the same claim vocabulary, which it exports as `canonicalWorkerType(claim)`. It refuses a claim over 256 characters and trims only ASCII whitespace, so it is stricter than Python. The three facts must be booleans, and mixed facts are ambiguous and block. `ClassificationGuard.verifyWorkerStatus` returns `WorkerType | null`, with `null` for ambiguous facts or a non-boolean argument. Version 0.3.0 and earlier compare `worker_type` with only `"W2"` and `"1099"`, and read mixed facts as a contractor.
+  **TypeScript SDK.** From 0.4.0, the `@qwed-ai/tax` package uses the same claim vocabulary, which it exports as `canonicalWorkerType(claim)`. It refuses a claim over 256 characters and trims only ASCII whitespace, so it is stricter than Python. The three facts must be booleans, and mixed facts are ambiguous and block. `ClassificationGuard.verifyWorkerStatus` returns `WorkerType | null`, with `null` for ambiguous facts or a non-boolean argument. Version 0.3.0 and earlier compare `worker_type` with only `"W2"` and `"1099"`, and read mixed facts as a contractor.
 </Note>
 
 ### ABCClassificationGuard (ABC Test / Z3)
@@ -359,7 +359,7 @@ if not result["verified"]:
 **Diagnostics.** Every result carries an `audit_trace` under rule `ECONOMIC_NEXUS`, with amounts recorded in canonical text. `NexusGuard.to_diagnostic()` returns `VERIFIED` for a matched claim, `UNVERIFIABLE` for a computed-only result or a state with no threshold, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
 
 <Note>
-  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. From the next npm release, `checkNexus` upper-cases only ASCII state codes, so the `ﬂ` ligature no longer verifies as Florida, and `transactions` may be omitted only for a state without a count threshold (NY fails closed). Version 0.3.0 and earlier still read the ligature as Florida and count an omitted `transactions` as 0. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
+  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. From 0.4.0, `checkNexus` upper-cases only ASCII state codes, so the `ﬂ` ligature no longer verifies as Florida, and `transactions` may be omitted only for a state without a count threshold (NY fails closed). Version 0.3.0 and earlier still read the ligature as Florida and count an omitted `transactions` as 0. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
 </Note>
 
 ### PayrollGuard (FICA limits)
@@ -388,6 +388,19 @@ entry = PayrollEntry(
 result = guard.verify_gross_to_net(entry)
 # VerificationResult(verified=True, recalculated_net_pay=Decimal('3950.00'), discrepancy=Decimal('0.00'), ...)
 ```
+
+`verify_fica_tax(gross_ytd, current_gross, claimed_ss_tax)` checks a Social Security tax figure against the 6.2% rate and the 2025 wage base. `gross_ytd` is the year-to-date gross with this period included, so it must be at least `current_gross`.
+
+```python
+result = guard.verify_fica_tax(
+    gross_ytd=Decimal("180000"), current_gross=Decimal("5000"), claimed_ss_tax=Decimal("68.20")
+)
+# VerificationResult(verified=True, message="✅ FICA Tax Correct: $68.20 (Hit Limit this period. Taxable: $1100.00)", ...)
+```
+
+<Note>
+  **Fails closed on inconsistent inputs** (from 0.4.0, [GHSA-x4rh-4vcm-mgj7](https://github.com/QWED-AI/qwed-tax/security/advisories/GHSA-x4rh-4vcm-mgj7)). The guard returns `verified=False` when `gross_ytd` is below `current_gross` (`"gross_ytd must include current_gross: the year-to-date gross cannot be less than this period's gross."`) or any amount is negative (`"<name> must be a non-negative numeric value."`). The guard takes `gross_ytd` as given, so an overstated year-to-date gross gives a smaller expected tax. The wage base is still the 2025 figure ([qwed-tax #90](https://github.com/QWED-AI/qwed-tax/issues/90)).
+</Note>
 
 ### WithholdingGuard (W-4 / Z3)
 
