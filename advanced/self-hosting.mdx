@@ -171,6 +171,44 @@ docker run -d -p 9000:9000 -e UVICORN_PORT=9000 \
   qwedai/qwed-verification:11.0.0
 ```
 
+### Verify the published image
+
+Releases after 14.0.0 sign each `qwedai/qwed-verification` image when the release workflow pushes it. The workflow signs with keyless [cosign](https://docs.sigstore.dev/cosign/): a short-lived certificate names the workflow that built the image and the ref it ran on, and no signing key is stored. Images of 14.0.0 and earlier are not signed.
+
+Check a release's image before you run it:
+
+```bash
+VERSION=14.1.0   # the release you mean to run
+cosign verify "docker.io/qwedai/qwed-verification:$VERSION" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/QWED-AI/qwed-verification/.github/workflows/docker-publish.yml@refs/tags/v$VERSION" \
+  --certificate-github-workflow-trigger release
+```
+
+Each option rules something out:
+
+- **`--certificate-identity`** names the release workflow and the tag of the version you asked for. An older signed image moved behind a newer tag fails this check.
+- **`--certificate-github-workflow-trigger release`** accepts only a run started by a published release. A maintainer can also run the workflow by hand on a tag. That run skips the release's eval gate, signs nothing, and pushes only a `manual-sha-<commit>` tag.
+- **`--certificate-oidc-issuer`** requires a certificate that GitHub Actions issued.
+
+`cosign verify` prints the digest it verified. Run or pin the image by that digest (`qwedai/qwed-verification:14.1.0@sha256:<digest>`), because a tag can move and a digest cannot. An image that fails these checks was not built by the qwed-verification release workflow for that version.
+
+The signature's identity and trigger depend on the run that pushed the image:
+
+| Run | Tags it pushes | Identity ends in | Trigger |
+|---|---|---|---|
+| A published release | the version, `latest`, `sha-<commit>` | `@refs/tags/v<version>` | `release` |
+| A push to `main` | `latest`, `sha-<commit>` | `@refs/heads/main` | `push` |
+| A manual run on `main` | `latest`, `sha-<commit>` | `@refs/heads/main` | `workflow_dispatch` |
+| A manual run on a tag | `manual-sha-<commit>` only | not signed | |
+
+`latest` points at whichever of a release and `main` the workflow built last. To run a release, name its version and verify it as above.
+
+The workflow also attaches the image's SBOM and build provenance as signed attestations:
+
+- **SBOM:** run `cosign verify-attestation --type spdxjson` on the image with the same three `--certificate` options.
+- **Build provenance:** run `gh attestation verify oci://docker.io/qwedai/qwed-verification:$VERSION --repo QWED-AI/qwed-verification`.
+
 ### Build from source
 
 The repository's `Dockerfile` has two targets. `server` is the API server. `action` is the GitHub Action and stays the default target, so build the server with `--target server`:
