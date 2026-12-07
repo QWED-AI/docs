@@ -63,6 +63,7 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 - The issuer, and that the token has not expired (nor is used before any `nbf`).
 - That its `qwed.version` names a [format](#token-formats) of a verdict's token. In releases after v14.0.0, a token whose `qwed.version` is missing or isn't `"1.0"` or `"1.1"` raises `AttestationError`, and so does a `"1.1"` token without a well-formed `qwed.verifier_version`.
 - When you pass `min_verifier_version`, that the token was decided by that QWED version or a later one. See [Minimum verifier version](#minimum-verifier-version).
+- When you pass `audience`, that the token was issued for that organisation. See [Audience](#audience).
 - That it attests a `VERIFIED` result.
 - That its `qwed.proof_hash` is the answer's `proof_ref`, so it's this answer's token.
 - When you pass `query`, that its `qwed.query_hash` is the SHA-256 of that statement. For a natural-language or logic answer, pass the translated expression the answer reports (`translated_expression` in its developer fields), not your question: the verdict covers that expression.
@@ -98,6 +99,26 @@ client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.co
 ```
 
 `QWEDAsyncClient` takes the same `issuer` argument. The TypeScript, Go and Rust SDKs already take an issuer when they verify.
+
+### Audience
+
+In releases after v14.0.0, a verdict's token signs `qwed.audience`: `org:` followed by the number of the organisation whose request the server answered, such as `org:42`. The server signs it on every verification route, the agent route and every batch item. To read your own audience, look at `qwed.audience` in the claims of a token the server issued to you.
+
+Pass your audience to refuse a token issued for another organisation:
+
+```python
+client.verify_attestation(result, audience="org:42")
+```
+
+- With an audience, the SDK refuses a token issued for another organisation, and a token that names no audience, with `AttestationError` ("attestation was issued for another audience (audience differs)").
+- The SDK compares the two exactly as written.
+- The Python and TypeScript SDKs refuse a token whose `qwed.audience` isn't text, whether or not you pass an audience ("attestation names an audience that is not text").
+
+`QWEDAsyncClient.verify_attestation()` and the offline `verify_attestation()` take the same `audience` argument, and `check_audience(claims, audience)` checks verified claims. The other SDKs take `audience` (TypeScript, on `verifyAttestation` and `client.verifyAttestation`), `AttestationOptions.Audience` (Go) and `.audience(...)` on `AttestationOptions` (Rust), with `checkAudience`, `CheckAudience` and `check_audience` to check verified claims.
+
+The claim sits under `qwed`, not in the registered JWT `aud` claim, so a released SDK (v14.0.0 or earlier) still accepts the new tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
+
+`POST /verification-context/from-diagnostic` reads the audience too. When the token names another organisation than the caller's, the route returns a `BLOCKED` document with `constraint_id` `verification_context.attested_for_another_audience`, before any engine runs. A token that names no audience is handled as before.
 
 ### Offline, or against keys you pinned
 
