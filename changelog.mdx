@@ -9,7 +9,7 @@ Jump to: [Signed server images](#qwed-verification-—-signed-server-images-and-
 
 ---
 
-## QWED Verification — Signed server images and hash-pinned release tools
+## QWED Verification — signed server images and hash-pinned release tools
 
 **Unreleased** · [GitHub PR #757](https://github.com/QWED-AI/qwed-verification/pull/757) · [Issue #739](https://github.com/QWED-AI/qwed-verification/issues/739)
 
@@ -17,7 +17,7 @@ Jump to: [Signed server images](#qwed-verification-—-signed-server-images-and-
 
 ### What changed
 
-- **Signed images.** The workflow signs each pushed digest with keyless cosign. The certificate names the workflow and the ref that built the image. Images of 14.0.0 and earlier are not signed.
+- **Signed images.** The workflow signs each pushed digest with keyless cosign. The certificate names the workflow and the ref that built the image. The workflow did not sign images of 14.0.0 and earlier.
 - **Signed attestations.** The workflow attaches the image's SBOM and build provenance to the image as signed attestations.
 - **Manual runs on a tag sign nothing.** Such a run skips the release's eval gate. It pushes only a `manual-sha-<commit>` tag, so it cannot replace the `sha-<commit>` image a release signed.
 - **Hash-pinned build tools.** The server and Action images install `pip` and `wheel` by version and hash instead of upgrading them to the newest release at build time. The PyPI build installs `build`, `twine`, the build backend and their dependencies by hash, and builds the package without an isolated environment, so the build downloads nothing. The CrossHair sandbox image installs `crosshair-tool` and its dependencies by hash; it had pinned `crosshair-tool` by version alone.
