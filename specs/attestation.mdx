@@ -126,7 +126,7 @@ QWED Attestations use JSON Web Token (JWT) format per [RFC 7519](https://www.rfc
 
 | Field | Required | Description                                 |
 | ----- | -------- | ------------------------------------------- |
-| `alg` | REQUIRED | Signature algorithm (ES256, EdDSA)          |
+| `alg` | REQUIRED | Signature algorithm (MUST be `ES256`)       |
 | `typ` | REQUIRED | Token type (MUST be `qwed-attestation+jwt`) |
 | `kid` | REQUIRED | Key identifier (DID-based)                  |
 
@@ -268,7 +268,6 @@ MEUCIQDKZnw...signature...
 | Algorithm   | Usage               | Requirement |
 | ----------- | ------------------- | ----------- |
 | **ES256**   | Attestation signing | REQUIRED    |
-| **EdDSA**   | Attestation signing | RECOMMENDED |
 | **SHA-256** | Content hashing     | REQUIRED    |
 | **SHA-384** | Content hashing     | OPTIONAL    |
 
@@ -337,7 +336,7 @@ def verify_attestation(attestation_jwt, trusted_issuers):
     
     # 2. Validate header
     assert header["typ"] == "qwed-attestation+jwt"
-    assert header["alg"] in ["ES256", "EdDSA"]
+    assert header["alg"] == "ES256"
     
     # 3. Get issuer public key
     issuer_did = payload["iss"]
@@ -572,7 +571,7 @@ if is_valid:
 ### 8.4 Security recommendations
 
 1. **Protect Private Keys** - Use HSM or secure key management
-2. **Provide a Valid Secret** - The core `AttestationGuard` requires a `secret_key` or the `QWED_ATTESTATION_SECRET` environment variable. Insecure fallback secrets are no longer supported; initialization raises a `ValueError` if no secret is provided
+2. **Accept ES256 Only** - The QWED server signs attestations with ES256 (an EC P-256 key with SHA-256), and the SDKs verify them. QWED's `verify_attestation` accepts only ES256 and refuses the same claims signed with HS256, HS384, HS512, EdDSA or no signature. Anyone who can check a shared-secret token can also make one, so never accept one as a QWED attestation
 3. **Validate Issuers** - Only trust registered issuers
 4. **Check Expiration** - Reject expired attestations
 5. **Verify Chains** - Validate all attestations in a chain

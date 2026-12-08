@@ -40,6 +40,7 @@ Before v9.0.0, the Stats Engine could not load on Python 3.14, which removed `as
 | Generated code failed security validation | `BLOCKED` | `stats_verifier.validation_error` | `null` |
 | Execution failed in the sandbox | `BLOCKED` | `stats_verifier.execution_failure` | `null` |
 | Docker sandbox unavailable | `BLOCKED` | `stats_verifier.runtime_unavailable` | `null` |
+| QWED cannot fingerprint the dataset | `BLOCKED` | `stats_verifier.evidence_failure` | `null` |
 
 A run that executes cleanly and returns an observed statistic is `UNVERIFIABLE` because the engine has no deterministic proof of the original natural-language claim — it only observed a computation. `VERIFIED` with a `proof_ref` is reserved for deterministic claim evaluation, which this engine does not yet emit.
 
@@ -52,10 +53,29 @@ On `UNVERIFIABLE`, the full execution evidence is retained in `developer_fields`
 | `observed_result` | The computed statistic (JSON-safe coerced) |
 | `generated_code` | The code that ran in the sandbox |
 | `columns` | Columns of the input dataset |
-| `dataset_sha256` | Deterministic fingerprint of the input dataset |
+| `dataset_sha256` | SHA-256 of the whole input dataset. See [Dataset fingerprint](#dataset-fingerprint) |
 | `sandbox_type` | Sandbox used for execution |
 | `execution_time_ms`, `total_time_ms` | Timing |
 | `security_checks` | AST validation result, checks passed, risk level |
+
+### Dataset fingerprint
+
+`dataset_sha256` binds the evidence to the data the code ran on. QWED computes it as the SHA-256 of a fixed encoding of the whole dataset:
+
+- The shape (row and column counts).
+- The row index and the column index: their names, the type of each level, and every label.
+- Each column's type, including a categorical column's categories and their order.
+- Every cell.
+
+Each label and cell goes into the digest with its type, so the number `1`, the text `"1"`, `True` and `1.0` are four different cells. Two datasets with the same cells under other or swapped column names get different fingerprints.
+
+QWED fingerprints only values with an exact encoding: `None`, booleans, whole numbers, floats, complex numbers, text, bytes, tuples of these, decimals, pandas timestamps, time spans, periods and missing-value markers, the standard library's date, time and datetime, and numpy scalars whose plain value is one of these. A time zone must have a fixed identity: none, a fixed offset, a named `zoneinfo` or `pytz` zone, or dateutil's UTC or fixed-offset zone. Any other cell, label or index name, such as a list, an array, a dict or an object of your own class, makes the dataset unfingerprintable.
+
+`verify_stats()` copies the DataFrame once and fingerprints that copy before the sandbox runs any code. The generated code then runs on the same copy, so a change to your DataFrame during the call cannot make the evidence describe other data. When QWED cannot fingerprint the dataset, `verify_stats()` returns `BLOCKED` with `stats_verifier.evidence_failure` and runs no generated code. `POST /verify/stats` returns this result with HTTP 200 and `constraint_id: "stats_verifier.evidence_failure"`. Check `status` and `constraint_id` in the response body to detect it.
+
+<Note>
+From v14.0.0, QWED computes `dataset_sha256` this way. From v7.0.0 to v13.0.2, `dataset_sha256` was the SHA-256 of pandas' 64-bit hash of each row, which left out the column labels, and QWED took it after the sandbox had run the code. A value stored from v7.0.0 to v13.0.2 does not match the value a later release gives for the same dataset, so compare fingerprints only between results from the same encoding.
+</Note>
 
 `agent_message` is sanitized — raw subprocess output, sandbox identifiers, and error strings never reach the agent-facing layer. Blocked results carry no `proof_ref` and cannot be mistaken for a verdict.
 
@@ -140,6 +160,7 @@ All generated statistical code is executed inside a Docker container with enforc
 | Docker unavailable at startup | `BLOCKED` with `stats_verifier.runtime_unavailable` (HTTP 200) |
 | Docker becomes unavailable mid-operation | `BLOCKED` with `stats_verifier.runtime_unavailable` (HTTP 200) |
 | Code fails AST security check | `BLOCKED` with `stats_verifier.validation_error` (HTTP 200) |
+| QWED cannot fingerprint the dataset | `BLOCKED` with `stats_verifier.evidence_failure` (HTTP 200), and no generated code runs |
 | Code generation fails | `UNVERIFIABLE` with `translation.failed` |
 | Query or a column name refused by the prompt-injection check | `BLOCKED` with `security.input_refused`, and no model is called |
 
