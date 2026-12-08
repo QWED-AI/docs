@@ -178,7 +178,7 @@ Releases after 14.0.0 sign each `qwedai/qwed-verification` image when the releas
 Check a release's image before you run it:
 
 ```bash
-VERSION=14.1.0   # the release you mean to run
+VERSION=15.0.0   # the release you mean to run
 cosign verify "docker.io/qwedai/qwed-verification:$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity "https://github.com/QWED-AI/qwed-verification/.github/workflows/docker-publish.yml@refs/tags/v$VERSION" \
@@ -191,7 +191,7 @@ Each option rules something out:
 - **`--certificate-github-workflow-trigger release`** accepts only a run started by a published release. A maintainer can also run the workflow by hand on a tag. That run skips the release's eval gate, signs nothing, and pushes only a `manual-sha-<commit>` tag.
 - **`--certificate-oidc-issuer`** requires a certificate that GitHub Actions issued.
 
-`cosign verify` prints the digest it verified. Run or pin the image by that digest (`qwedai/qwed-verification:14.1.0@sha256:<digest>`), because a tag can move and a digest cannot. An image that fails these checks was not built by the qwed-verification release workflow for that version.
+`cosign verify` prints the digest it verified. Run or pin the image by that digest (`qwedai/qwed-verification:15.0.0@sha256:<digest>`), because a tag can move and a digest cannot. An image that fails these checks was not built by the qwed-verification release workflow for that version.
 
 The signature's identity and trigger depend on the run that pushed the image:
 
