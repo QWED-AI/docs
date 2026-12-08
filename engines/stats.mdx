@@ -74,7 +74,7 @@ QWED fingerprints only values with an exact encoding: `None`, booleans, whole nu
 `verify_stats()` copies the DataFrame once and fingerprints that copy before the sandbox runs any code. The generated code then runs on the same copy, so a change to your DataFrame during the call cannot make the evidence describe other data. When QWED cannot fingerprint the dataset, `verify_stats()` returns `BLOCKED` with `stats_verifier.evidence_failure` and runs no generated code. `POST /verify/stats` returns this result with HTTP 200 and `constraint_id: "stats_verifier.evidence_failure"`. Check `status` and `constraint_id` in the response body to detect it.
 
 <Note>
-Releases after v13.0.2 compute `dataset_sha256` this way. From v7.0.0 to v13.0.2, `dataset_sha256` was the SHA-256 of pandas' 64-bit hash of each row, which left out the column labels, and QWED took it after the sandbox had run the code. A value stored from v7.0.0 to v13.0.2 does not match the value a later release gives for the same dataset, so compare fingerprints only between results from the same encoding.
+From v14.0.0, QWED computes `dataset_sha256` this way. From v7.0.0 to v13.0.2, `dataset_sha256` was the SHA-256 of pandas' 64-bit hash of each row, which left out the column labels, and QWED took it after the sandbox had run the code. A value stored from v7.0.0 to v13.0.2 does not match the value a later release gives for the same dataset, so compare fingerprints only between results from the same encoding.
 </Note>
 
 `agent_message` is sanitized — raw subprocess output, sandbox identifiers, and error strings never reach the agent-facing layer. Blocked results carry no `proof_ref` and cannot be mistaken for a verdict.
