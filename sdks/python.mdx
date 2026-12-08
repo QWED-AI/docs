@@ -289,6 +289,20 @@ The server can run only the maths, code, and SQL engines again. A `VERIFIED` ans
 
 No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
+The document records the re-run under `context.evidence.evidence.developer_fields`. The `reverification` object holds the `engine` and the `outcome`. For a reproduced result, it also holds `engine_admission`, which is what the admission rule says of the fresh result. `attested_admission` holds the admission the token signs, when it signs one.
+
+| `outcome` | What happened | Document | `constraint_id` |
+|-----------|---------------|----------|-----------------|
+| `reproduced` | The engine reached `VERIFIED` with the `proof_ref` the token binds | `VERIFIED` · `ADMIT` when the token signs `ADMIT` and the fresh result is admitted | `verification_context.reverified_admit` |
+| `reproduced` | As above, but the token signs no `ADMIT` or the fresh result is not admitted | `VERIFIED` · `DENY` | `verification_context.reverified` |
+| `not_reproduced` | The engine reached another result or another `proof_ref` | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `engine_not_rerunnable` | The token names an engine other than maths, code, or SQL | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `inputs_invalid` | `engine_inputs` has a key the engine doesn't take, a value of the wrong type or an empty string, misses a required key, or the statement and inputs together exceed 1,000,000 characters | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `engine_busy` | The engine already runs four re-runs, so the server refuses this one at once | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `engine_failed` | The engine raised an error or did not finish in time | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+
+A `BLOCKED` document also records the token's `proof_ref` under `attested_proof_ref`.
+
 ```python
 document = client.create_verification_context_from_diagnostic(
     diagnostic={
@@ -305,19 +319,31 @@ print(document["verdict"])                             # "VERIFIED"
 print(document["context"]["decision"]["admission"])    # "ADMIT"
 ```
 
-For a SQL answer, send the schema the SQL engine checked the query against:
+For a SQL answer, send the schema the SQL engine checked the query against. The client raises `httpx.HTTPStatusError` when the server answers with an error status, such as `413`, `422`, or `500`, and `httpx.RequestError` when the request doesn't reach the server. A re-run that doesn't reproduce the verdict is not an error: the server returns a `BLOCKED` document.
 
 ```python
-document = client.create_verification_context_from_diagnostic(
-    diagnostic=sql_diagnostic,
-    query="SELECT id, total FROM orders WHERE customer_id = 42",
-    verifier="sql",
-    attestation_token=sql_token,
-    engine_inputs={
-        "schema_ddl": "CREATE TABLE orders (id INTEGER, customer_id INTEGER, total REAL)",
-        "dialect": "sqlite",
-    },
-)
+import httpx
+
+try:
+    document = client.create_verification_context_from_diagnostic(
+        diagnostic=sql_diagnostic,
+        query="SELECT id, total FROM orders WHERE customer_id = 42",
+        verifier="sql",
+        attestation_token=sql_token,
+        engine_inputs={
+            "schema_ddl": "CREATE TABLE orders (id INTEGER, customer_id INTEGER, total REAL)",
+            "dialect": "sqlite",
+        },
+    )
+except httpx.HTTPStatusError as exc:
+    raise RuntimeError(f"from-diagnostic refused: {exc.response.status_code}") from exc
+except httpx.RequestError as exc:
+    raise RuntimeError("QWED server unreachable") from exc
+
+if document["verdict"] == "BLOCKED":
+    fields = document["context"]["evidence"]["evidence"]["developer_fields"]
+    print(fields["constraint_id"])                 # "verification_context.attested_not_reverified"
+    print(fields.get("reverification", {}).get("outcome"))  # e.g. "inputs_invalid"
 ```
 
 #### validate_verification_context(document, require_attestation=True)
