@@ -35,7 +35,7 @@ A [Verification Context](/specs/verification-context#version-1-1-and-the-issuer-
 
 ### With the client
 
-The client fetches the server's JWKS, caches it for five minutes, and checks the token against the answer:
+The client fetches the server's JWKS, caches it for five minutes, and checks the token against the answer. In production, [pin the server's keys](#pinned-keys) so the client doesn't fetch them:
 
 ```python
 from qwed_sdk import AttestationError
@@ -61,6 +61,9 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 
 - The signature, with an ES256 key in the JWKS, and that the verified header's `kid` names that key.
 - The issuer, and that the token has not expired (nor is used before any `nbf`).
+- That its `qwed.version` names a [format](#token-formats) of a verdict's token. In releases after v14.0.0, a token whose `qwed.version` is missing or isn't `"1.0"` or `"1.1"` raises `AttestationError`, and so does a `"1.1"` token without a well-formed `qwed.verifier_version`.
+- When you pass `min_verifier_version`, that the token was decided by that QWED version or a later one. See [Minimum verifier version](#minimum-verifier-version).
+- When you pass `audience`, that the token was issued for that organisation. See [Audience](#audience).
 - That it attests a `VERIFIED` result.
 - That its `qwed.proof_hash` is the answer's `proof_ref`, so it's this answer's token.
 - When you pass `query`, that its `qwed.query_hash` is the SHA-256 of that statement. For a natural-language or logic answer, pass the translated expression the answer reports (`translated_expression` in its developer fields), not your question: the verdict covers that expression.
@@ -69,6 +72,53 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 If no cached key verifies the token, the client fetches the keys once more, at most once every 30 seconds, to pick up a rotated key. If it can't fetch them, it raises `KeysUnavailableError`, a subclass of `AttestationError`. `KeyMismatchError` means no key in the JWKS verifies the token.
 
 The async client has the same method: `await client.verify_attestation(result, query=...)`.
+
+### Minimum verifier version
+
+In releases after v14.0.0, a verdict's token signs `qwed.verifier_version`, the QWED version that decided the result. Pass a minimum to refuse tokens decided by an older version, for example one issued before a verifier fix:
+
+```python
+client.verify_attestation(result, query="2+2=4", min_verifier_version="14.1.0")
+```
+
+- The SDKs compare versions as numbers, part by part, so `14.0.10` is later than `14.0.9`.
+- With a minimum, the SDK refuses a token that signs no version, which includes every `"1.0"` token.
+- A minimum that isn't of the form `X.Y.Z` refuses every token, with `AttestationError` ("the minimum verifier version is not of the form X.Y.Z").
+- A token decided by an older version raises `AttestationError` ("attestation was decided by a QWED version below the minimum").
+
+`QWEDAsyncClient.verify_attestation()` and the offline `verify_attestation()` take the same `min_verifier_version` argument. The other SDKs take `minVerifierVersion` (TypeScript), `AttestationOptions.MinVerifierVersion` (Go) and `.min_verifier_version(...)` on `AttestationOptions` (Rust). Each also has a function that checks a minimum against verified claims: `checkVerifierVersion`, `CheckVerifierVersion` and `check_verifier_version`.
+
+### Issuer
+
+A token names its deployment's issuer in `iss`. The SDKs expect `did:qwed:node:local` unless you pass another. In releases after v14.0.0, when the server sets [`QWED_ISSUER_DID`](#signing-keys), create the Python client with the same value. Every token and document check then expects it, and a per-call `issuer` overrides it:
+
+```python
+from qwed_sdk import QWEDClient
+
+client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.com", issuer="did:web:qwed.example.com")
+```
+
+`QWEDAsyncClient` takes the same `issuer` argument. The TypeScript, Go and Rust SDKs already take an issuer when they verify.
+
+### Audience
+
+In releases after v14.0.0, a verdict's token signs `qwed.audience`: `org:` followed by the number of the organisation whose request the server answered, such as `org:42`. The server signs it on every verification route, the agent route and every batch item. To read your own audience, look at `qwed.audience` in the claims of a token the server issued to you.
+
+Pass your audience to refuse a token issued for another organisation:
+
+```python
+client.verify_attestation(result, audience="org:42")
+```
+
+- With an audience, the SDK refuses a token issued for another organisation, and a token that names no audience, with `AttestationError` ("attestation was issued for another audience (audience differs)").
+- The SDK compares the two exactly as written.
+- The Python and TypeScript SDKs refuse a token whose `qwed.audience` isn't text, whether or not you pass an audience ("attestation names an audience that is not text").
+
+`QWEDAsyncClient.verify_attestation()` and the offline `verify_attestation()` take the same `audience` argument, and `check_audience(claims, audience)` checks verified claims. The other SDKs take `audience` (TypeScript, on `verifyAttestation` and `client.verifyAttestation`), `AttestationOptions.Audience` (Go) and `.audience(...)` on `AttestationOptions` (Rust), with `checkAudience`, `CheckAudience` and `check_audience` to check verified claims.
+
+The claim sits under `qwed`, not in the registered JWT `aud` claim, so a released SDK (v14.0.0 or earlier) still accepts the new tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
+
+`POST /verification-context/from-diagnostic` reads the audience too. When the token names another organisation than the caller's, the route returns a `BLOCKED` document with `constraint_id` `verification_context.attested_for_another_audience`, before any engine runs. A token that names no audience is handled as before.
 
 ### Offline, or against keys you pinned
 
@@ -84,7 +134,46 @@ claims = verify_attestation(
 )
 ```
 
-Fetching the JWKS from the server you asked trusts that server's TLS. Pass a JWKS you pinned to verify against a known key.
+### Pinned keys
+
+By default the client fetches the keys from the server it asked, so the check is only as good as that connection. Whoever controls the connection can replace the answer, sign it with their own key and serve that key. In releases after v14.0.0, you can give the client the keys instead, and it never fetches any:
+
+```python
+import json
+
+from qwed_sdk import QWEDClient
+
+# Saved once, over a path you trust: when the server was deployed, or from
+# the public half of its QWED_SIGNING_KEY.
+#   curl https://qwed.example.com/.well-known/jwks.json > qwed-jwks.json
+with open("qwed-jwks.json") as handle:
+    client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.com", jwks=json.load(handle))
+```
+
+- A pinned client never fetches keys, not even with `refresh=True` or after no key verifies a token.
+- The client refuses a token that no pinned key verifies. After the server rotates its key, it refuses every token until you pin the new key.
+- `get_jwks()` returns a copy of the pinned keys.
+- The Python client raises `ValueError` when it's created unless the JWKS holds at least one ES256 P-256 key with a `kid`.
+
+| SDK | Pin the keys |
+|-----|--------------|
+| Python | `QWEDClient(..., jwks=...)`, `QWEDAsyncClient(..., jwks=...)` |
+| TypeScript | `jwks` in `QWEDClientOptions`. The client throws `QWEDError` `QWED-ATTEST-003` when it's created unless the JWKS holds a usable ES256 P-256 key |
+| Go | `qwed.WithJWKS(&jwks)`. An empty JWKS is accepted and refuses every token |
+| Rust | `QWEDClient::with_jwks(jwks)`. An empty JWKS is accepted and refuses every token |
+
+#### No keys over plain http from another machine
+
+In releases after v14.0.0, no SDK fetches keys over plain `http://` from a host other than `localhost` or a loopback address. The SDK refuses the fetch before it sends any request, and no option turns the refusal off. A client of a server it reaches over plain http must pin the server's keys. `https://` and `http://` to this machine are fetched as before, and the default base URL `http://localhost:8000` is one of those. The SDKs differ slightly in which loopback forms they accept: Python reads only literal loopback addresses, and TypeScript only `127.x.x.x` and `[::1]`.
+
+| SDK | Error | Check a URL yourself |
+|-----|-------|----------------------|
+| Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |
+| TypeScript | `QWEDError` `QWED-ATTEST-002` | `keyFetchRefusal(baseUrl)` |
+| Go | `ErrInsecureKeyFetch`, which wraps `ErrKeysUnavailable` | `KeyFetchRefusal(baseURL)` |
+| Rust | `AttestationError::KeysUnavailable` | `key_fetch_refusal(base_url)` |
+
+No SDK follows a redirect when it fetches keys. The Go SDK also treats any response outside 2xx as keys unavailable.
 
 ### Other SDKs
 
@@ -107,6 +196,7 @@ A token says the server reached the verdict and, where it signs one, the admissi
 The server signs with one ES256 key.
 
 - **Configured key.** Set `QWED_SIGNING_KEY` (PEM text) or `QWED_SIGNING_KEY_FILE` (a path to a PEM file). The key survives restarts and every replica shares it. Its `kid` is `<issuer>#<RFC 7638 thumbprint>`, the same on every restart and replica. A key that can't be loaded stops the server at startup.
+- **Issuer.** In releases after v14.0.0, `QWED_ISSUER_DID` sets the issuer that verdict tokens and signed Verification Context documents name in `iss`, and the first part of the `kid`. Unset or blank, it is `did:qwed:node:local`, the same on every deployment. The value must be a DID (`did:<method>:<identifier>`) of at most 200 characters, with no `#`, `?`, `/` or whitespace. Any other value stops the server at startup; the server never falls back to the default. Consumers pass the same value as the [issuer](#issuer) when they verify.
 - **Generated key.** Without either variable, the server generates a key per process and logs `attestation.ephemeral_key` at startup. Its tokens stop verifying after a restart, and on another replica.
 
 Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds to 30 days). Rotating the key stops old tokens from verifying against the server's new key. Callers that still hold the old public key, cached for up to five minutes or pinned, can verify those tokens until they expire, so rotation is not an immediate revocation. Revocation is held per process and is not shared, so a token's lifetime is what bounds its use.
@@ -236,9 +326,30 @@ A caller can't obtain a signed attestation for a claim it has no proof of. `UNVE
 
 Inside the server, `AttestationService.verify_attestation(token)` returns `(is_valid, claims, error)` and checks the token against the server's own key.
 
+### Token formats
+
+A token's header `typ` and its `qwed.version` claim name its format. Each format names exactly one signature algorithm, one kind of key and one hash:
+
+| Format | `typ` | `qwed.version` | Algorithm | Key | Hash |
+|--------|-------|----------------|-----------|-----|------|
+| Verdict (issued in releases after v14.0.0) | `qwed-attestation+jwt` | `"1.1"` | ES256 | EC P-256 | SHA-256 |
+| Verdict (still accepted) | `qwed-attestation+jwt` | `"1.0"` | ES256 | EC P-256 | SHA-256 |
+| Verification Context document | `qwed-context+jwt` | `"1.1"` | ES256 | EC P-256 | SHA-256 |
+
+The server signs each token with its format's algorithm. When it verifies a token, it accepts only the algorithms of that token type's formats, then reads the format from the verified token and holds the token to that format's algorithm. Nothing is negotiated: a new algorithm would be a new format version beside the old one.
+
+In releases after v14.0.0, the server refuses a token with a valid signature whose `qwed.version` is missing or names no format it knows. The server has never issued such a token.
+
+In releases after v14.0.0, the server issues verdict tokens of format `"1.1"`, which sign `qwed.verifier_version`: the QWED version that decided the result, written `X.Y.Z`. Each part is ASCII digits, with no leading zero and at most six digits, and nothing comes before, between or after the parts. The server and the SDKs still accept `"1.0"` tokens, which sign no version, until they expire. They refuse a `"1.1"` token without a well-formed `qwed.verifier_version`, and the SDKs raise "attestation does not say which QWED version decided it".
+
+In releases after v14.0.0, the SDKs check the format too:
+
+- **Python.** `verify_attestation()` and `verify_document_attestation()` look up the token's `typ` and `qwed.version` in the same format list as the server. A missing, non-text or unknown `qwed.version` raises `AttestationError` ("attestation is of a format this client does not know"). A header `alg` other than the format's algorithm raises `AttestationError` ("attestation is not signed with its format's algorithm").
+- **TypeScript, Go and Rust.** These SDKs verify a verdict's token only. They refuse a token whose `qwed.version` is missing or isn't `"1.0"` or `"1.1"`, with the error "attestation is of a format this client does not know". Each already accepted ES256 only.
+
 ### Uniform rejection error
 
-Every rejection returns the same `"Invalid token"` message. The result never says *why* a token was rejected: expired, revoked, malformed, oversized, untrusted-issuer, and unsupported-external-issuer tokens all look the same from the outside.
+Every rejection returns the same `"Invalid token"` message. The result never says *why* a token was rejected: expired, revoked, malformed, oversized, unknown-format, untrusted-issuer, and unsupported-external-issuer tokens all look the same from the outside.
 
 ```python
 is_valid, claims, error = service.verify_attestation(bad_jwt)

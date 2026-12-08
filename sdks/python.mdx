@@ -301,7 +301,7 @@ The document records the re-run under `context.evidence.evidence.developer_field
 | `engine_busy` | The engine already runs four re-runs, so the server refuses this one at once | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_failed` | The engine raised an error or did not finish in time | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 
-A `BLOCKED` document also records the token's `proof_ref` under `attested_proof_ref`.
+A `BLOCKED` document also records the token's `proof_ref` under `attested_proof_ref`. When the token names another organisation than yours in `qwed.audience`, the server runs no engine and returns a `BLOCKED` document with `verification_context.attested_for_another_audience`.
 
 ```python
 document = client.create_verification_context_from_diagnostic(
@@ -371,7 +371,7 @@ When the attestation check fails, both methods return the failure without asking
 | `{"valid": False, "error": "attestation_required"}` | The document carries no `attestation`, such as a v1.0 document |
 | `{"valid": False, "error": "attestation_invalid"}` | The attestation does not verify, or does not sign this document |
 
-`resolve_verification_context()` returns the same errors with `resolved` in place of `valid`. If the client can't fetch the server's keys, it raises `KeysUnavailableError` instead of reporting the document invalid. Pass `require_attestation=False` to check the schema or `proof_ref` alone, for example for a v1.0 document you built locally.
+`resolve_verification_context()` returns the same errors with `resolved` in place of `valid`. If the client can't fetch the server's keys, it raises `KeysUnavailableError` instead of reporting the document invalid. In releases after v14.0.0, a client created with `jwks=` uses those keys and never fetches any, and a client whose base URL is plain `http://` to another machine raises `InsecureKeyFetchError` unless it pins the keys. See [Pinned keys](/advanced/attestations#pinned-keys). Pass `require_attestation=False` to check the schema or `proof_ref` alone, for example for a v1.0 document you built locally.
 
 #### verify_document_attestation(document)
 
