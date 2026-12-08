@@ -30,6 +30,7 @@ Verification is static AST analysis (SQLGlot). The engine never connects to a da
 | Safe query | `VERIFIED` | `is_valid: true` | Present |
 | Malicious query | `VERIFIED` (as-malicious) | `is_valid: false`, `malicious_classification: true` | Present |
 | Table outside `schema_ddl` | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.schema_violation"` | `null` |
+| Function or operator not known to stay inside the database | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.unknown_function"` | `null` |
 | Complexity limit exceeded | `BLOCKED` | `constraint_id: "sql_verifier.complexity_limit_exceeded"` | `null` |
 | DDL schema parse failure | `BLOCKED` | `constraint_id: "sql_verifier.schema_parse_error"` | `null` |
 | Query parse error | `BLOCKED` | `constraint_id: "sql_verifier.parse_error"` | `null` |
@@ -272,6 +273,19 @@ print(result.result["issues"])
 <Note>
 Before v8.0.0, `SQLVerifier` admitted calls such as `load_extension()`, `pg_read_file()`, and `xp_cmdshell()`. `QWEDClient.verify_sql` also answered from the local `SQLGuard` instead of the server. It now always calls `POST /verify/sql` and returns `UNVERIFIABLE` when the server can't be reached. See [SQLGuard](/sdks/guards#sqlguard) for the local pre-filter.
 </Note>
+
+### PostgreSQL operators
+
+In PostgreSQL, every operator runs a function, and an extension or any schema can define a new operator with `CREATE OPERATOR`. For example, pgvector defines `<=>` and `<%>`. From v13.0.0, when `dialect` is PostgreSQL, Redshift, Materialize or RisingWave, the SQL engine reads each operator name from the query text the way PostgreSQL does. These dialect names say only where this operator check applies. They do not add to the [supported dialects](#supported-dialects). The engine refuses any name PostgreSQL does not have built in, such as `<=>`, `<%>`, `==` or `=~`, with `constraint_id: "sql_verifier.unknown_function"`. `SQLGuard` refuses the same names with `UNKNOWN_FUNCTION_BLOCKED`. On a `sqlglot` version that cannot parse `=~`, the engine refuses it with `constraint_id: "sql_verifier.parse_error"` instead. The engine skips operator characters inside strings, quoted names and comments.
+
+- `OPERATOR(pg_catalog.op)`, written exactly so, is the only schema form the engine admits. It refuses `OPERATOR(op)` without a schema and `OPERATOR(public.op)`.
+- A JDBC `?` placed directly after an operator counts as a value when nothing that can begin an operand follows it, as in `id=?` or `id=? AND name=?`.
+- A psycopg `%s` placed directly after an operator counts as part of the operator name. PostgreSQL reads `id=%s` as the operator `=%` applied to a column `s`, so the engine refuses it. Write `id = %s`, with a space.
+- In MySQL, Spark, Hive and ClickHouse, `<=>` is built-in null-safe equality, and in DuckDB it is a built-in cosine distance. The engine skips the operator check in those dialects and admits `<=>`.
+
+<Warning>
+The check reads operator names only. The engine never connects to your database, so it cannot look up an operator in the catalog (`pg_operator`) or work out which overload PostgreSQL picks from the operand types. A built-in name such as `<->` passes even when an extension defines it for its own types, and PostgreSQL then runs the extension's function. If untrusted callers send SQL, control which extensions you install on the target database and which roles can run `CREATE OPERATOR` there.
+</Warning>
 
 ### Statements are classified across the whole query tree
 
