@@ -25,7 +25,7 @@ Several guards attach a structured, machine-readable `audit_trace` to their verd
 }
 ```
 
-Guards currently emitting `audit_trace` include **InputCreditGuard** (ITC), **TDSGuard** (Sec 194J/194C/194H/194I), and **GSTGuard** (RCM). Rule identifiers and statute strings are centralized in `qwed_tax/audit.py`.
+Guards currently emitting `audit_trace` include **InputCreditGuard** (ITC), **TDSGuard** (Sec 194J/194C/194H/194I), and **GSTGuard** (RCM and the CGST/SGST/IGST split). Rule identifiers and statute strings are centralized in `qwed_tax/audit.py`.
 
 ## Structured diagnostics (`TaxDiagnosticResult`)
 
@@ -39,7 +39,7 @@ Use it when you need a single, uniform shape across guards (for API responses, g
 | --- | --- | --- |
 | 1. Agent-safe | `agent_message: str` | Short, model-facing summary. No statute IDs, no rule IDs, no detection logic — safe to feed back to an LLM for correction. |
 | 2. Developer | `developer_fields: dict` | Structured evidence: `constraint_id`, `statute`, `jurisdiction`, `audit_trace`, plus guard-specific fields like `deduction`, `net_payable`, `allowable_credit`. |
-| 3. Proof | `proof_ref: Optional[str]` | `sha256:…` hash of the retained proof artifact. Present **only** when `status == VERIFIED`. This is the authority bit. |
+| 3. Proof | `proof_ref: Optional[str]` | `sha256:…` hash of `developer_fields["audit_trace"]`. Present **only** when `status == VERIFIED`, and it must resolve against that trace. |
 
 ### Status states
 
@@ -47,50 +47,76 @@ Use it when you need a single, uniform shape across guards (for API responses, g
 
 - **`VERIFIED`** — the tax decision was deterministically proven. `proof_ref` MUST be present. Downstream gates MAY admit for control flow.
 - **`UNVERIFIABLE`** — the decision could not be proven (insufficient evidence, computation-only mode, unknown rule). `proof_ref` MUST be `None`. Gates MUST NOT admit.
-- **`BLOCKED`** — verification could not even be attempted (missing fields, parse error, unsupported service). `proof_ref` MUST be `None`. Gates MUST NOT admit.
+- **`BLOCKED`** — the check refuted the claim, or verification could not be attempted. Examples: a claim that does not match the computed value, missing fields, a parse error, an unsupported service. `proof_ref` MUST be `None`. Gates MUST NOT admit.
 
-Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `developer_fields.constraint_id`, not in the status.
+Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `developer_fields.constraint_id`, not in the status. `BLOCKED` does not tell you whether the check ran. Read `developer_fields` (for `TDSGuard`, the `error` text) for the reason.
 
 <Warning>
-  **Authority contract.** `proof_ref is not None` is the **only** signal that a verdict is admissible for control flow. A `VERIFIED` status without a `proof_ref` is structurally impossible — the dataclass raises in `__post_init__`. Do not infer authority from any other field.
+  **Authority contract.** Admit a verdict for control flow only when `is_authoritative` is `True`, or `resolve_proof_ref(result)` returns `True`. Both recompute the hash of the `audit_trace` and compare it with `proof_ref`, so a trace edited after construction is no longer authoritative. A `proof_ref` that is merely present is not enough. A `VERIFIED` result without a resolving `proof_ref` cannot be built: the dataclass raises `ValueError`. `TaxPreFlight` admits a guard result only when its diagnostic is `VERIFIED` and `is_authoritative`.
+
+  The hash is not keyed. It shows that the trace is unchanged, not who produced the result, and any code can build a `VERIFIED` result with `TaxDiagnosticResult.verified()`. Do not admit a `VERIFIED` result read from storage or another service on its `proof_ref` alone. Issuer authentication is tracked in [qwed-tax issue #104](https://github.com/QWED-AI/qwed-tax/issues/104).
 </Warning>
 
 ### Calling `to_diagnostic()`
 
-`TDSGuard`, `InputCreditGuard`, and `GSTGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
+`TDSGuard`, `ValuationGuard`, `PoEMGuard`, `InputCreditGuard`, `GSTGuard`, `RemittanceGuard`, `NexusGuard`, and `RelatedPartyGuard` expose a `to_diagnostic()` static method that converts their existing dict result into a `TaxDiagnosticResult`.
 
 ```python
 from qwed_tax.guards.tds_guard import TDSGuard
 from qwed_tax.diagnostics import TaxDiagnosticStatus
 
 guard = TDSGuard()
-raw = guard.calculate_deduction(service="professional_fees", amount=50_000)
+raw = guard.calculate_deduction(
+    "PROFESSIONAL_FEES",
+    invoice_amount="60000",
+    ytd_payment="0",
+    claimed_deduction="6000",  # the deduction the agent claims
+)
 
 diag = TDSGuard.to_diagnostic(raw)
 
-if diag.status is TaxDiagnosticStatus.VERIFIED:
-    # diag.proof_ref is guaranteed non-None here
+if diag.status is TaxDiagnosticStatus.VERIFIED and diag.is_authoritative:
+    # proof_ref resolves against the audit_trace; read proven values from it
     submit_payment(net_payable=diag.developer_fields["net_payable"])
 else:
-    # diag.proof_ref is None — never admit for control flow
+    # never admit for control flow
     escalate(diag.agent_message, constraint_id=diag.developer_fields["constraint_id"])
 ```
 
-The same shape applies to `InputCreditGuard.to_diagnostic()` (ITC) and `GSTGuard.to_diagnostic()` (RCM).
+The same shape applies to `ValuationGuard.to_diagnostic()`, `PoEMGuard.to_diagnostic()`, `InputCreditGuard.to_diagnostic()` (ITC) and `GSTGuard.to_diagnostic()` (RCM).
+
+For `TDSGuard`, `ValuationGuard` and `PoEMGuard`, `to_diagnostic()` returns `VERIFIED` with a `proof_ref` only when the result carries a claim that equals the computed value, both in the result and in its hashed `audit_trace`:
+
+- A result without a claim (`computed_only=True`) is `UNVERIFIABLE`. The computed value stays in `developer_fields`, but it carries no `proof_ref`.
+- A result with a claim that does not match is `BLOCKED`. So is a `verified=True` dict edited by hand so that the claim, the computed value and the trace disagree.
+- A TDS result whose trace outcome is `CATCH_UP_REQUIRED` or `MONTHLY_TEST_UNSUPPORTED` is `UNVERIFIABLE`, whatever its `verified` flag says. See [TDSGuard](#tdsguard-withholding-tax).
 
 ### Proof references
 
-`compute_proof_ref(evidence)` returns a deterministic `sha256:…` hash over a JSON-serialized evidence dict. `trace_proof_ref(trace)` is a convenience wrapper for the output of `build_trace()`. Both fail closed if the evidence is not JSON-serializable.
+`compute_proof_ref(evidence)` returns a `sha256:…` hash over the RFC 8785 canonical JSON of the evidence. Key order does not matter, and `1` and `1.0` hash the same. `trace_proof_ref(trace)` calls `compute_proof_ref` on the output of `build_trace()`. Both raise `ValueError` for evidence with no canonical form: `NaN` or `Infinity`, an integer a double cannot hold exactly, a non-string or duplicate key, text with an unpaired surrogate, any other type (such as `Decimal`), or nesting deeper than 100 levels, which also covers cycles.
 
 ```python
 from qwed_tax.audit import build_trace, trace_proof_ref, TDS_194J
 
-trace = build_trace(TDS_194J, outcome="DEDUCTION_REQUIRED", inputs={"amount": "50000"})
+trace = build_trace(TDS_194J, outcome="DEDUCTION_REQUIRED", inputs={"amount": "60000"})
 proof = trace_proof_ref(trace)
 # "sha256:9f4c…"
 ```
 
-The proof reference binds a verdict to the exact evidence that justified it. If any input, rule, or outcome changes, the hash changes — making verdict/evidence drift structurally detectable in downstream audit logs.
+The proof reference binds a verdict to the exact evidence that justified it. If any input, rule, or outcome in the trace changes, the hash changes, so the result no longer resolves.
+
+A `VERIFIED` result needs a non-empty `developer_fields["audit_trace"]`, and its `proof_ref` must equal the hash of that trace. A made-up `proof_ref`, or one moved onto another trace, raises `ValueError` at construction and in `from_dict()`. The result keeps its own copy of the trace, so editing the caller's dict afterwards changes nothing.
+
+`resolve_proof_ref(result)`, exported from `qwed_tax`, takes a result or its `to_dict()` output, recomputes the hash and returns a `bool`. It never raises.
+
+```python
+from qwed_tax import resolve_proof_ref
+
+resolve_proof_ref(diag)            # True
+resolve_proof_ref(diag.to_dict())  # True, also after json.dumps / json.loads
+```
+
+`proof_ref` covers only the `audit_trace`. Other `developer_fields`, such as `deduction` or `eligible_itc`, are convenience copies and are not proven, so read proven values from the trace. A result round-tripped through `json.dumps` and `json.loads` still resolves. A consumer that parses JSON numbers another way must read them as doubles or keep the exact integer digits; otherwise an integer above 2**53 in the trace stops resolving.
 
 ### Constructing results directly
 
@@ -99,12 +125,12 @@ For custom guards or wrapper code, use the factory methods rather than the raw c
 ```python
 from qwed_tax.diagnostics import TaxDiagnosticResult
 
-# VERIFIED — proof_ref is computed from evidence
+# VERIFIED: proof_ref is computed from evidence, which the result keeps as its audit_trace
 from qwed_tax.audit import build_trace, TDS_194J
-trace = build_trace(TDS_194J, outcome="DEDUCTION_REQUIRED", inputs={"amount": "50000"})
+trace = build_trace(TDS_194J, outcome="DEDUCTION_REQUIRED", inputs={"amount": "60000"})
 diag = TaxDiagnosticResult.verified(
     agent_message="Tax deduction verified.",
-    developer_fields={"constraint_id": "TDS_194J", "deduction": "5000"},
+    developer_fields={"constraint_id": "TDS_194J", "deduction": "6000"},
     evidence=trace,
 )
 
@@ -114,7 +140,7 @@ diag = TaxDiagnosticResult.unverifiable(
     developer_fields={"constraint_id": "TDS_194J_BELOW_THRESHOLD"},
 )
 
-# BLOCKED — verification could not be attempted
+# BLOCKED — the claim was refuted, or verification could not be attempted
 diag = TaxDiagnosticResult.blocked(
     agent_message="Unknown service type. Cannot determine deduction.",
     developer_fields={"constraint_id": "TDS_UNKNOWN"},
@@ -127,11 +153,11 @@ diag = TaxDiagnosticResult.blocked(
 
 ### Serialization
 
-`TaxDiagnosticResult` is frozen and provides `to_dict()` / `from_dict()` for API responses. `to_dict()` includes a flat `is_authoritative` boolean for clients that don't want to inspect `proof_ref` directly.
+`TaxDiagnosticResult` is frozen and provides `to_dict()` / `from_dict()` for API responses. `to_dict()` includes a flat `is_authoritative` boolean, which is `True` only when the `proof_ref` resolves against the `audit_trace`. `from_dict()` raises `ValueError` for a `VERIFIED` dict whose `proof_ref` does not resolve.
 
 ### Migration status
 
-`to_diagnostic()` is currently available on **TDSGuard**, **InputCreditGuard**, and **GSTGuard** — the three guards that already emit `audit_trace`. The remaining guards still return their legacy dict shapes; subsequent releases will extend `to_diagnostic()` coverage.
+`to_diagnostic()` is available on **TDSGuard**, **ValuationGuard**, **PoEMGuard**, **InputCreditGuard**, **GSTGuard**, **RemittanceGuard**, **NexusGuard**, and **RelatedPartyGuard**, among others. `TaxPreFlight.audit_transaction_diagnostic()` combines them into one composite result; see [Composite diagnostic](/tax/integration#composite-diagnostic). `DTAAGuard`, `ReciprocityGuard`, `InvestmentGuard` and `AddressGuard` have no `to_diagnostic()` method. Read their `verified` and `computed_only` fields instead.
 
 ## United States (IRS)
 
@@ -187,6 +213,8 @@ Any other text, such as `"1099 contractor"` or `"non-employee"`, fails closed. T
 
 These rules also apply to `TaxPreFlight` intents with `action: "hire"`, which pass `worker_type` and `worker_facts` to this guard.
 
+The guard reads the three facts once from the dict's own storage, by real type, so an object that only claims `bool` is `INVALID_FACTS`. It reads the claim once as plain text. Every trace records the three facts read, and the `VERIFIED` and `MISCLASSIFICATION` traces record the claim as the vocabulary reads it (`"W2"` or `"1099"`), so `"W2"`, `"W-2"`, `"w2"` and `"EMPLOYEE"` give one proof.
+
 <Warning>
   **Behavior change in v0.2.1.** Claims and facts that earlier versions interpreted are now rejected:
 
@@ -217,7 +245,7 @@ These rules also apply to `TaxPreFlight` intents with `action: "hire"`, which pa
 </Warning>
 
 <Note>
-  **TypeScript SDK.** The vocabulary above applies to the Python API only. The `@qwed-ai/tax` npm package compares `worker_type` exactly, so pass `"W2"` or `"1099"`.
+  **TypeScript SDK.** From 0.4.0, the `@qwed-ai/tax` package uses the same claim vocabulary, which it exports as `canonicalWorkerType(claim)`. It refuses a claim over 256 characters and trims only ASCII whitespace, so it is stricter than Python. The three facts must be booleans, and mixed facts are ambiguous and block. `ClassificationGuard.verifyWorkerStatus` returns `WorkerType | null`, with `null` for ambiguous facts or a non-boolean argument. Version 0.3.0 and earlier compare `worker_type` with only `"W2"` and `"1099"`, and read mixed facts as a contractor.
 </Note>
 
 ### ABCClassificationGuard (ABC Test / Z3)
@@ -299,7 +327,7 @@ if not result["verified"]:
 | --- | --- | --- | --- |
 | `state` | `str` | Yes | Two-letter state code. Must be in the threshold table |
 | `ytd_sales` | `Decimal \| str \| int \| float` | Yes | Year-to-date sales into the state. Must parse as a finite Decimal |
-| `transaction_count` | `int` | Yes | Year-to-date transaction count into the state |
+| `transaction_count` | `int` | Yes | Year-to-date transaction count into the state. Must be a whole number: an integral float such as `200.0` counts as 200, and a fractional count fails closed with `"transaction_count must be a whole number."` |
 | `llm_decision` | `str` | No | **Deprecated.** Retained for positional compatibility only — no longer interpreted |
 | `claimed_collects_tax` | `bool` | No (keyword-only) | The explicit claim to verify: `True` if the AI says tax must be collected, `False` if not. Omitting it yields a computed-only, non-verified result |
 
@@ -325,11 +353,13 @@ if not result["verified"]:
 </Warning>
 
 <Note>
-  **Fails closed on unmodeled states.** A call with a `state` code that is not in the threshold table returns `{"verified": False, "error": "State <CODE> not in configured nexus threshold table. Cannot verify nexus liability — block pending rule configuration."}`. The guard never falls back to "not high-risk → no tax" for jurisdictions it has not been configured for.
+  **Fails closed on unmodeled states.** The guard upper-cases only ASCII state codes, so look-alikes such as the `ﬂ` ligature do not read as `FL`. A call with a `state` code that is not in the threshold table returns `{"verified": False, "error": "State <CODE> not in configured nexus threshold table. Cannot verify nexus liability — block pending rule configuration."}`. The guard never falls back to "not high-risk → no tax" for jurisdictions it has not been configured for.
 </Note>
 
+**Diagnostics.** Every result carries an `audit_trace` under rule `ECONOMIC_NEXUS`, with amounts recorded in canonical text. `NexusGuard.to_diagnostic()` returns `VERIFIED` for a matched claim, `UNVERIFIABLE` for a computed-only result or a state with no threshold, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
+
 <Note>
-  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, and non-finite or negative sales inputs are rejected before threshold math. The npm threshold table currently covers NY, CA, TX, and FL. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
+  **TypeScript parity.** The `@qwed-ai/tax` npm package enforces the same contract in `NexusGuard.checkNexus(state, ytdSales, transactions, claimedCollectsTax)`: the claim must be a boolean (non-boolean values are rejected), unmodeled states fail closed with the same block-pending-configuration error, non-finite or negative sales inputs are rejected before threshold math, and a fractional `transactions` count fails closed with `"transactions must be a whole number."`. The npm threshold table currently covers NY, CA, TX, and FL. From 0.4.0, `checkNexus` upper-cases only ASCII state codes, so the `ﬂ` ligature no longer verifies as Florida, and `transactions` may be omitted only for a state without a count threshold (NY fails closed). Version 0.3.0 and earlier still read the ligature as Florida and count an omitted `transactions` as 0. See [Economic nexus in the TypeScript SDK](/tax/integration#economic-nexus-in-the-typescript-sdk) for the intent-level contract, including the legacy `tax_decision: 'no_tax'` fallback.
 </Note>
 
 ### PayrollGuard (FICA limits)
@@ -358,6 +388,19 @@ entry = PayrollEntry(
 result = guard.verify_gross_to_net(entry)
 # VerificationResult(verified=True, recalculated_net_pay=Decimal('3950.00'), discrepancy=Decimal('0.00'), ...)
 ```
+
+`verify_fica_tax(gross_ytd, current_gross, claimed_ss_tax)` checks a Social Security tax figure against the 6.2% rate and the 2025 wage base. `gross_ytd` is the year-to-date gross with this period included, so it must be at least `current_gross`.
+
+```python
+result = guard.verify_fica_tax(
+    gross_ytd=Decimal("180000"), current_gross=Decimal("5000"), claimed_ss_tax=Decimal("68.20")
+)
+# VerificationResult(verified=True, message="✅ FICA Tax Correct: $68.20 (Hit Limit this period. Taxable: $1100.00)", ...)
+```
+
+<Note>
+  **Fails closed on inconsistent inputs** (from 0.4.0, [GHSA-x4rh-4vcm-mgj7](https://github.com/QWED-AI/qwed-tax/security/advisories/GHSA-x4rh-4vcm-mgj7)). The guard returns `verified=False` when `gross_ytd` is below `current_gross` (`"gross_ytd must include current_gross: the year-to-date gross cannot be less than this period's gross."`) or any amount is negative (`"<name> must be a non-negative numeric value."`). The guard takes `gross_ytd` as given, so an overstated year-to-date gross gives a smaller expected tax. The wage base is still the 2025 figure ([qwed-tax #90](https://github.com/QWED-AI/qwed-tax/issues/90)).
+</Note>
 
 ### WithholdingGuard (W-4 / Z3)
 
@@ -395,18 +438,22 @@ result = guard.verify_exempt_status(form)
 
 | Method | Description |
 | --- | --- |
-| `verify_reciprocity(residence_state, work_state, same_state=None)` | String-input API. Pass two-letter state codes (or `State` enum values); optionally pass `same_state` to assert the claim and have it cross-checked. |
-| `determine_withholding_state(arrangement)` | `WorkArrangement`-input API. Extracts residence and work states from the addresses on the arrangement and delegates to the same lookup. |
+| `verify_reciprocity(residence_state, work_state, same_state=None, claimed_withholding_state=None)` | String-input API. Pass two-letter state codes (or `State` enum values). Pass `claimed_withholding_state` to verify the agent's claim. Optionally pass `same_state` as a `bool` to have it cross-checked against the states. |
+| `determine_withholding_state(arrangement, claimed_withholding_state=None)` | `WorkArrangement`-input API. Extracts residence and work states from the addresses on the arrangement and delegates to the same lookup. |
 
-Both methods return the same result shape:
+Both methods return the same result shape. `verified=True` only when `claimed_withholding_state` names the state the guard determines:
 
 | Condition | `verified` | Returned fields |
 | --- | --- | --- |
-| Residence == work state | `True` | `withholding_state`, `reason` |
-| Known reciprocity pair (e.g., NJ ↔ PA) | `True` | `withholding_state` (residence), `reason` |
-| Different states, no reciprocity agreement | `False` | `message` explaining the work-state default and that the claim could not be verified |
+| Same state, or a known reciprocity pair (e.g., NJ ↔ PA), and the claim matches | `True` | `withholding_state`, `claimed_withholding_state`, `reason` |
+| Same state or a known pair, no `claimed_withholding_state` | `False` | `computed_only: True`, `withholding_state`, `reason`, `message` asking for the claim |
+| Same state or a known pair, and the claim names another state | `False` | `withholding_state`, `claimed_withholding_state`, `message` naming both states |
+| Claim is not a recognised two-letter state code | `False` | `withholding_state`, `message` |
+| Different states, no reciprocity agreement | `False` | `message` explaining the work-state default and that the guard does not model the pair. Returned whether or not a claim is given |
 | Unknown residence or work state | `False` | `message` naming the unrecognized state |
-| `same_state` claim conflicts with the actual states | `False` | `message` flagging the conflict |
+| `same_state` is not a `bool`, or conflicts with the actual states | `False` | `message` flagging the conflict |
+
+State codes, including the claim, must be ASCII. The guard treats look-alike characters such as `ﬂ` (which upper-cases to `FL`) as unknown states.
 
 <Note>
   **Evaluation order:** The `same_state` conflict check runs **before** the same-state and reciprocity lookups. If a caller passes `same_state=True` with different states (or `same_state=False` with identical states), the guard returns `verified=False` immediately — the same-state and reciprocity branches are never reached. Pass `same_state=None` (the default) to skip the conflict check and let the guard evaluate states on their own.
@@ -418,10 +465,20 @@ from qwed_tax.models import WorkArrangement, Address, State
 
 guard = ReciprocityGuard()
 
-# String API
-result = guard.verify_reciprocity(residence_state="NJ", work_state="PA")
-# {"verified": True, "withholding_state": State.NJ,
+# String API: verify the agent's claim that NJ withholds
+result = guard.verify_reciprocity(
+    residence_state="NJ", work_state="PA", claimed_withholding_state="NJ"
+)
+# {"verified": True, "withholding_state": State.NJ, "claimed_withholding_state": State.NJ,
 #  "reason": "Reciprocity Agreement exists between NJ and PA. Withhold for Residence (NJ)."}
+
+if not result["verified"]:
+    raise RuntimeError(f"Reciprocity verification rejected: {result['message']}")
+
+# Without a claim, the guard only computes the state
+guard.verify_reciprocity("NJ", "PA")
+# {"verified": False, "computed_only": True, "withholding_state": State.NJ,
+#  "message": "Computed withholding state only. Provide claimed_withholding_state for deterministic verification.", ...}
 
 # WorkArrangement API
 arrangement = WorkArrangement(
@@ -430,8 +487,8 @@ arrangement = WorkArrangement(
     work_address=Address(street="456 Market St", city="Philadelphia", state=State.PA, zip_code="19103"),
     is_remote=False
 )
-result = guard.determine_withholding_state(arrangement)
-# Same shape as above.
+result = guard.determine_withholding_state(arrangement, claimed_withholding_state="NJ")
+# Same shape as the string API.
 
 # Fails closed when no agreement exists
 guard.verify_reciprocity("NJ", "NY")
@@ -444,7 +501,13 @@ guard.verify_reciprocity("NJ", "NY")
 
 ### AddressGuard
 
-**Goal:** Verify that zip codes match their claimed state. Uses a simplified heuristic lookup of zip code prefixes.
+**Goal:** Catch ZIP codes that do not belong to their state. Uses a simplified heuristic lookup of ZIP code prefixes.
+
+A prefix table can show that a ZIP code does not belong to a state, but it cannot show that an address exists. CA's `96` prefix, for example, also covers Hawaii and military APO/FPO codes. So `AddressGuard` never returns `verified=True`:
+
+- **Prefix matches the state:** `verified=False` with `heuristic_only: True` and `zip_prefix_matches_state: True`. Treat this as a hint for manual review, not a verified address.
+- **Prefix does not match:** `verified=False` with `zip_prefix_matches_state: False` and a mismatch message.
+- **ZIP code is not a 5-digit ZIP or ZIP+4 (`12345-6789`) in ASCII digits:** `verified=False` with the message `"Zip code is not a 5-digit ZIP or ZIP+4 code. Address cannot be checked."`
 
 ```python
 from qwed_tax.address_guard import AddressGuard
@@ -455,7 +518,18 @@ guard = AddressGuard()
 result = guard.verify_address(Address(
     street="123 Main St", city="Newark", state=State.NJ, zip_code="90210"
 ))
-# {"verified": False, "message": "MISMATCH: Zip 90210 does not belong to NJ."}
+# {"verified": False, "zip_prefix_matches_state": False,
+#  "message": "❌ MISMATCH: Zip 90210 does not belong to NJ."}
+
+result = guard.verify_address(Address(
+    street="123 Main St", city="Newark", state=State.NJ, zip_code="07102"
+))
+# {"verified": False, "heuristic_only": True, "zip_prefix_matches_state": True,
+#  "message": "Zip prefix is consistent with NJ, but the address itself was not verified (no postal lookup). Manual review required."}
+
+if result.get("zip_prefix_matches_state") is not True:
+    raise ValueError(f"Address rejected: {result['message']}")
+# A prefix match is only a hint: send the address to manual review
 ```
 
 <Note>
@@ -496,6 +570,13 @@ result = guard.verify_filing_requirement(payment)
 
 <Note>
   **Fails closed on unmodeled payment types.** Payment types without a defined filing rule return `{"filing_required": "UNVERIFIABLE", "form": None, "reason": "No filing rule configured for payment type '<TYPE>'. Cannot verify filing requirement — manual determination required."}`. Treat any value other than `True` or `False` as a hold-and-escalate signal — the guard will not silently report `filing_required=False` for a payment category it has not been configured to evaluate.
+
+  The guard returns the same `"UNVERIFIABLE"` shape for a payment amount it cannot evaluate. Before, these returned `filing_required: False`:
+
+  - An amount that is not a `Decimal`, for example a float assigned after you construct `ContractorPayment`, which does not validate assignment: `"Payment amount must be a Decimal (got float). Cannot verify filing requirement."`
+  - A negative or non-finite amount: `"Payment amount must be finite and non-negative (got <amount>). Cannot verify filing requirement."` The guard cuts the amount text to 40 characters.
+
+  `"UNVERIFIABLE"` is a non-empty string, so `if result["filing_required"]:` reads it as filing required. Compare with `is True` and `is False` instead.
 </Note>
 
 ## India (CBDT)
@@ -529,6 +610,8 @@ result = guard.verify_flat_tax_rate(
 # TaxResult(verified=True, message="VDA Tax correct (30% of 100000)")
 ```
 
+`verify_set_off` matches `losses` keys without regard to case, surrounding spaces, zero-width or other format characters, or full-width forms (NFKC), so a `"vda"` or `" VDA "` loss is blocked under Section 115BBH too. A key that is not a string, is empty, is longer than 256 characters or contains an unpaired surrogate fails closed with an `INVALID_INPUT` trace. On the `NO_VDA_LOSS_SETOFF` trace, `losses` is a sorted list of `[head, amount]` pairs rather than a dict.
+
 <Note>
   **Negative VDA income is a loss, not "no income".** `verify_flat_tax_rate` distinguishes three cases:
 
@@ -540,7 +623,7 @@ result = guard.verify_flat_tax_rate(
 </Note>
 
 <Note>
-  **Comparison is exact at the paise (1/100) level.** Both `expected_tax` (`vda_income * 0.30`) and `claimed_tax` are quantized to two decimal places using `ROUND_HALF_UP` before an exact `==` comparison. A 1-paise deviation now returns `verified=False`. There is no `Decimal("0.1")` rounding tolerance — callers must round their claim to two decimal places with `ROUND_HALF_UP` to match.
+  **The claim is compared exactly, without rounding.** The guard rounds the expected tax (`vda_income * 0.30`) half up to the paisa, then compares `claimed_tax` with it exactly. The claim itself is never rounded, so `300.004` does not match `300.00`. Trailing zeros keep their value, so `300.0` matches `300.00`. A mismatch whose claim has digits below one paisa adds `"The claim has digits below one paisa; claims are compared exactly at paise, not rounded."` to the message. Round your claim to the paisa, half up, before you send it.
 </Note>
 
 
@@ -620,7 +703,11 @@ result = guard.verify_rcm_applicability(
 - **Intra-state** (supplier state == place of supply): `CGST = SGST = value × rate / 200`, and `IGST` must be `0`.
 - **Inter-state** (supplier state != place of supply): `IGST = value × rate / 100`, and `CGST`/`SGST` must be `0`.
 
-A small rounding tolerance (2 paise) applies only to tax-carrying legs (CGST/SGST for intra-state supplies, IGST for inter-state supplies). Legs that must be exactly zero (the wrong tax type for the supply) get **no** tolerance, so even a tiny wrong-type amount is rejected. Negative claimed amounts fail closed.
+Each leg is the exact split rounded to the nearest paisa, half up, and each claim must equal it exactly. There is no tolerance, so `90.02` / `90.02` on 180 of tax does not verify, and CGST and SGST must be equal. Negative claimed amounts fail closed.
+
+`gst_rate` is in percent. The guard does not check it against the rate notified for the supply, but a rate above 40, the statutory maximum (IGST Act, Section 5(1)), fails closed with `"gst_rate must not exceed 40 (percent), the statutory maximum GST rate."` A `supplier_state` or `place_of_supply` longer than 64 characters after stripping also fails closed.
+
+The result carries an `audit_trace` with rule `GST_SPLIT` and outcome `SPLIT_VERIFIED` or `SPLIT_MISMATCH`. It records the normalised states, `supply_type`, `taxable_value`, `gst_rate`, the exact, expected and claimed legs, and the rounding policy.
 
 ```python
 from qwed_tax.jurisdictions.india.guards.gst_guard import GSTGuard
@@ -638,15 +725,16 @@ result = guard.verify_gst_split(
     claimed_igst=0,
 )
 # {"verified": True, "supply_type": "INTRA_STATE",
-#  "expected": {"cgst": "90", "sgst": "90", "igst": "0"}, ...}
+#  "expected": {"cgst": "90.00", "sgst": "90.00", "igst": "0.00"},
+#  "audit_trace": {"rule_id": "GST_SPLIT", "outcome": "SPLIT_VERIFIED", ...}, ...}
 ```
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `supplier_state` | `str` | Yes | Supplier's state code |
-| `place_of_supply` | `str` | Yes | Place-of-supply state code (case-insensitive) |
+| `supplier_state` | `str` | Yes | Supplier's state code. Text with an unpaired surrogate fails closed |
+| `place_of_supply` | `str` | Yes | Place-of-supply state code (case-insensitive). Text with an unpaired surrogate fails closed |
 | `taxable_value` | `Decimal \| str \| int \| float` | Yes | Taxable value. Must be finite and non-negative |
-| `gst_rate` | `Decimal \| str \| int \| float` | Yes | GST rate as a percentage. Must be finite and non-negative |
+| `gst_rate` | `Decimal \| str \| int \| float` | Yes | GST rate as a percentage. Must be finite, non-negative and at most 40 |
 | `claimed_cgst` | `Decimal \| str \| int \| float` | Yes | Claimed CGST. Must be non-negative |
 | `claimed_sgst` | `Decimal \| str \| int \| float` | Yes | Claimed SGST. Must be non-negative |
 | `claimed_igst` | `Decimal \| str \| int \| float` | Yes | Claimed IGST. Must be non-negative |
@@ -659,9 +747,10 @@ result = guard.verify_gst_split(
 
 **Goal:** Classify stock market income into the correct tax head using the Z3 theorem prover.
 
-- **Intraday** = Speculative Business Income (Slab Rate, Sec 43(5))
-- **Delivery** = Capital Gains (STCG/LTCG based on holding period)
-- **F&O** = Non-Speculative Business Income
+- **Intraday** = Speculative Business Income (Slab Rate, Sec 43(5)), head `SPECULATIVE_BUSINESS`
+- **Delivery** = Capital Gains, head `LTCG` when `holding_period_days` is more than 365, otherwise `STCG`
+
+`verify_classification` verifies the head the agent claims in `claimed_head`. It returns `verified=True` only when `claimed_head` equals the head the guard determines. `claimed_head` accepts `SPECULATIVE_BUSINESS`, `STCG` or `LTCG` in ASCII (any case; spaces, hyphens and underscores ignored). The guard rejects a bare `CAPITAL_GAINS` because it does not say short or long term.
 
 ```python
 from qwed_tax.jurisdictions.india.guards.investment_guard import InvestmentGuard, TransactionType
@@ -670,10 +759,24 @@ guard = InvestmentGuard()
 
 result = guard.verify_classification(
     tx_type=TransactionType.INTRADAY,
-    holding_period_days=0
+    holding_period_days=0,
+    claimed_head="SPECULATIVE_BUSINESS",
 )
-# {"classification": "Speculative Business Income", "tax_treatment": "Added to Total Income (Slab Rate)", "verified": True}
+# {"classification": "Speculative Business Income", "tax_treatment": "Added to Total Income (Slab Rate)",
+#  "head": "SPECULATIVE_BUSINESS", "verified": True, "claimed_head": "SPECULATIVE_BUSINESS", "error": None}
+
+if not result["verified"]:
+    raise RuntimeError(f"Tax head verification rejected: {result.get('error')}")
 ```
+
+<Note>
+  **Fails closed without a claim or on unmodelled inputs.**
+
+  - Without `claimed_head`, the result carries the determined `head` with `computed_only: True` and `verified: False`.
+  - A claim outside the vocabulary returns `verified: False` with `"Invalid claimed_head. Expected SPECULATIVE_BUSINESS, STCG or LTCG."`
+  - `holding_period_days` must be a non-negative `int`. Anything else returns `verified: False` with `"holding_period_days must be a non-negative integer."`
+  - The guard models only `INTRADAY` and `DELIVERY`. `TransactionType.F_O` and any other type return `{"classification": "Unknown", "verified": False}`.
+</Note>
 
 ### InterHeadAdjustmentGuard (Set-off matrix)
 
@@ -758,6 +861,10 @@ result = guard.verify_setoff(
 ```
 
 <Note>
+  **Fails closed on non-text sources.** A `loss_source` or `profit_source` that is not text returns `verified: False` with an `INVALID_INPUT` trace instead of raising. A `str` subclass is read as its plain text.
+</Note>
+
+<Note>
   **Fails closed on unknown source strings.** The guard no longer relies on substring matching (the previous `"intraday" in source` check treated everything else as non-speculative). Source names outside the known vocabulary return `{"verified": False, "error": "Unrecognized loss source '<X>'. Known sources: ..."}` with a `fix` hint. Normalize agent output to one of the recognized names before calling.
 </Note>
 
@@ -773,6 +880,10 @@ result = guard.verify_setoff(
 | Debt fund | Always STCG (post-Apr 2023) | — | Slab rate |
 
 <Note>
+  **Claimed rates are compared as numbers.** `verify_tax_rate` strips one trailing `%` and compares `claimed_rate` as a `Decimal`, so `"12.50"`, `"12.5%"` and `"1.25E+1"` all verify against 12.5. `"%12.5"` and `"12.5%%"` fail with `"Invalid claimed rate for <key>: ..."` and outcome `INVALID_RATE`. Numeric claims are accepted, and a non-string `asset_type` or `term` falls to the no-rate path instead of raising.
+</Note>
+
+<Note>
   **`debt_fund` always classifies as STCG.** `determine_term` returns `"STCG"` for `asset_type="debt_fund"` regardless of holding period, reflecting the Budget 2023 amendment. However, `verify_tax_rate` does not have a configured rate for `debt_fund_STCG` — it will return `{"verified": False, "error": "No statutory rate configured for debt_fund_STCG. Cannot verify claimed rate."}`. Callers must handle this fail-closed response and verify the slab rate against the taxpayer's bracket through a separate path.
 </Note>
 
@@ -785,23 +896,19 @@ result = guard.verify_setoff(
 </Note>
 
 <Note>
-  **`determine_term` raises `ValueError` on unparseable dates and unknown asset types.** Pass `purchase_date` and `sale_date` as `YYYY-MM-DD` strings and an `asset_type` of `equity`, `real_estate`, `debt`, or `debt_fund`. Anything else raises `ValueError` — the previous behavior of returning an `"ERROR_DATE_FORMAT"` sentinel (which then flowed to `verified=True` upstream) or fabricating a 1095-day threshold for unknown assets has been removed. Callers should catch `ValueError` and block. `TaxPreFlight._check_capital_gains` now does this and produces a structured block with the error message.
+  **`determine_term` raises `ValueError` on unparseable dates and unknown asset types.** Pass `purchase_date` and `sale_date` as `YYYY-MM-DD` strings and an `asset_type` of `equity`, `real_estate`, `debt`, or `debt_fund`. A sale dated before the purchase also raises `ValueError`; a same-day sale is still short-term. Anything else raises `ValueError` — the previous behavior of returning an `"ERROR_DATE_FORMAT"` sentinel (which then flowed to `verified=True` upstream) or fabricating a 1095-day threshold for unknown assets has been removed. Callers should catch `ValueError` and block. `TaxPreFlight._check_capital_gains` now does this and produces a structured block with the error message.
 </Note>
 
 ### Accounts payable guards (indirect tax)
 
 **Goal:** Automate GST/VAT and TDS compliance. **Logic:**
 
-- **InputCreditGuard:** Checks Section 17(5) "Blocked List".
-  - _Food/Beverages:_ Blocked.
-  - _Motor Vehicles:_ Blocked (unless transport biz).
-  - _Gift to Employee:_ Blocked only above INR 50,000. Gifts below the threshold are ITC-eligible.
+- **InputCreditGuard:** Checks the expense category against a closed vocabulary. See [Expense categories](#expense-categories).
+  - _Blocked (Section 17(5)):_ `FOOD_AND_BEVERAGE`, `CATERING`, `RESTAURANT_SERVICE`, `CLUB_MEMBERSHIP`, `HEALTH_INSURANCE`, `MOTOR_VEHICLE`, `PERSONAL_CONSUMPTION`.
+  - _Gift to employee (`GIFT_TO_EMPLOYEE`):_ Eligible up to INR 50,000, blocked above.
+  - _Eligible:_ `OFFICE_SUPPLIES`, `RAW_MATERIALS`, `PROFESSIONAL_SERVICES`, `SOFTWARE`, `ADVERTISING`, `OFFICE_RENT`.
 - **InputCreditGuard.verify_gstin_format:** Validates a GSTIN's structure **and its 15th-digit checksum** (base-36 GSTN algorithm). A string that matches the format but carries an incorrect check digit is rejected with a generic `"Invalid GSTIN checksum."` error (the correct digit is never echoed back).
-- **TDSGuard:** Calculates withholding based on service type.
-  - _Professional Fees:_ 10% (Sec 194J).
-  - _Contractors:_ 1% or 2% (Sec 194C).
-  - _Commission:_ 5% (Sec 194H).
-  - _Rent (Land):_ 10% (Sec 194I).
+- **TDSGuard:** Verifies a claimed withholding deduction against the TDS due for the service type. See [TDSGuard (withholding tax)](#tdsguard-withholding-tax).
 
 ```python
 from qwed_tax.guards.indirect_tax_guard import InputCreditGuard
@@ -813,36 +920,186 @@ guard.verify_gstin_format("22AAAAA0000A1Z5")   # {"verified": False, "error": "I
 guard.verify_gstin_format("INVALID")           # {"verified": False, "error": "Invalid GSTIN format."}
 ```
 
-| Service type | Threshold (INR) | TDS rate | Section |
-| --- | --- | --- | --- |
-| Professional Fees | 30,000 | 10% | 194J |
-| Contractor (Individual) | 30,000 | 1% | 194C |
-| Contractor (Firm) | 30,000 | 2% | 194C |
-| Commission | 15,000 | 5% | 194H |
-| Rent (Land) | 2,40,000 | 10% | 194I |
+#### Expense categories
 
-<Note>
-  Category matching for `InputCreditGuard` uses exact match (not substring). Ensure you pass the canonical category name (e.g., `FOOD_AND_BEVERAGE`, `MOTOR_VEHICLE`, `GIFT_TO_EMPLOYEE`).
-</Note>
+`InputCreditGuard.verify_itc_eligibility(expense_category, amount, tax_paid)` verifies ITC only for categories in its closed vocabulary. It normalises `expense_category` before the lookup:
+
+- The text must be ASCII. Non-ASCII look-alikes, such as a Greek omicron in `office supplies`, never match.
+- It strips surrounding whitespace, reads `&` as `AND`, folds runs of spaces, hyphens and underscores into one `_`, and upper-cases the result. `"Food & Beverage"`, `"office-supplies"` and `" office  supplies "` all match.
+- It maps listed aliases to their category, for example `CATERING_SERVICES` to `CATERING`, `RESTAURANTS` to `RESTAURANT_SERVICE`, `LIFE_INSURANCE` to `HEALTH_INSURANCE`, `GIFTS_TO_EMPLOYEES` and `EMPLOYEE_GIFTS` to `GIFT_TO_EMPLOYEE`, `SOFTWARE_SUBSCRIPTIONS` to `SOFTWARE`, and `ADVERTISEMENTS` to `ADVERTISING`. The guard does not guess other plurals or spellings.
+
+| Category | Result |
+| --- | --- |
+| Blocked categories (`FOOD_AND_BEVERAGE`, `CATERING`, `RESTAURANT_SERVICE`, `CLUB_MEMBERSHIP`, `HEALTH_INSURANCE`, `MOTOR_VEHICLE`, `PERSONAL_CONSUMPTION`) | `verified: False`. `to_diagnostic()` returns `BLOCKED` |
+| `GIFT_TO_EMPLOYEE` | `verified: True` up to INR 50,000; `verified: False` above |
+| Eligible categories (`OFFICE_SUPPLIES`, `RAW_MATERIALS`, `PROFESSIONAL_SERVICES`, `SOFTWARE`, `ADVERTISING`, `OFFICE_RENT`) | `verified: True`, with `category_match: "eligible_category"` and the note `"Expense is in an eligible category for Input Tax Credit."` |
+| Anything else, including non-strings | `verified: False`, `eligible_itc: "0"`, audit trace rule `ITC_UNKNOWN_CATEGORY` with outcome `UNKNOWN_CATEGORY`. `to_diagnostic()` returns `UNVERIFIABLE` |
+
+Any text that contains `PERSONAL` blocks as personal consumption, whether or not the rest of the category is recognised.
+
+The guard decides in this order: an unknown category, then a blocked or personal-consumption category, then the amounts, then the gift ceiling or eligible result. So an unknown category with malformed amounts is still `UNKNOWN_CATEGORY`, and a blocked category with malformed amounts still returns its Section 17(5) or personal-consumption result. In `TaxPreFlight`, an `expense_claim` with an unrecognised category blocks.
+
+For gift and eligible categories, the guard validates `amount` and then `tax_paid`. Every invalid amount returns `verified: False` and `eligible_itc: "0"`, and `to_diagnostic()` returns `BLOCKED`:
+
+| Amount | Result |
+| --- | --- |
+| Non-numeric, boolean or non-finite | `reason` such as `"amount must be a numeric value."` or `"tax_paid must be a finite numeric value."`. No `audit_trace` |
+| Negative | `reason` `"<field> must be a non-negative numeric value."`, audit trace rule `ITC_INVALID_AMOUNT` with outcome `NEGATIVE_AMOUNT` and inputs `field` and `value` |
+| More than 1,000 digits either side of the decimal point | `reason` `"<field> is outside the supported numeric range."`, audit trace rule `ITC_INVALID_AMOUNT` with outcome `OUT_OF_RANGE` |
+
+Before, a negative gift `amount` counted as "INR 50,000 or less" and verified, and a negative `tax_paid` came back as eligible credit.
+
+**Tax paid is capped at 40% of the amount.** `amount` is the taxable value, excluding GST, and `tax_paid` is the GST charged on it. A `tax_paid` above 40% of `amount`, the statutory maximum GST rate, returns `verified: False` and `eligible_itc: "0"`, with audit trace rule `ITC_TAX_ABOVE_MAXIMUM_RATE` and outcome `TAX_ABOVE_MAXIMUM_RATE`. Invoices round each leg to the paisa, so above the exact 40% the guard allows a `tax_paid` in whole paise up to the larger of IGST and CGST + SGST, each rounded half up to the paisa: `400.00` on `999.99` verifies. A sub-paise amount, or anything above that cap, is blocked. Allowed results (eligible and gift) record `amount`, `tax_paid` and `tax_cap` in the trace, with basis `WITHIN_EXACT_MAXIMUM` or `WITHIN_PAISE_ROUNDING`. Before, `amount=100` with `tax_paid=1000000` verified.
+
+```python
+from qwed_tax.guards.indirect_tax_guard import InputCreditGuard
+
+guard = InputCreditGuard()
+
+guard.verify_itc_eligibility("Software Subscription", "1000", "180")
+# {"verified": True, "eligible_itc": "180", ...}
+
+result = guard.verify_itc_eligibility("travel", "1000", "180")
+# {"verified": False, "eligible_itc": "0",
+#  "reason": "Expense category is not in the guard's vocabulary, so ITC eligibility cannot be verified. Use a recognised category.",
+#  "audit_trace": {"rule_id": "ITC_UNKNOWN_CATEGORY", "outcome": "UNKNOWN_CATEGORY", ...}}
+InputCreditGuard.to_diagnostic(result).status
+# TaxDiagnosticStatus.UNVERIFIABLE
+```
+
+### TDSGuard (withholding tax)
+
+**Goal:** Verify the TDS deduction an agent claims before it pays a vendor invoice.
+
+`calculate_deduction(service_type, invoice_amount, ytd_payment, claimed_deduction=None)` computes the deduction on the current invoice from the FY 2025-26 table (Finance Act 2025, in force from 1 April 2025). You pass the deduction the agent claims as `claimed_deduction`. You get `verified=True` only when it equals the computed deduction exactly, with no rounding or tolerance. You pass as `ytd_payment` what you already paid the vendor in the financial year, before this invoice.
+
+<Warning>
+  **The guard trusts `ytd_payment`.** It does not look up earlier payments. If an agent reports `"0"` despite earlier payments to the vendor, the threshold and catch-up tests run on that false history, and a deduction lower than the law requires can verify. Read `ytd_payment` from your own payment ledger, for this vendor and this financial year. Never take it from the agent's output.
+</Warning>
+
+| Service type | Section | TDS rate | TDS is due when |
+| --- | --- | --- | --- |
+| `PROFESSIONAL_FEES` | 194J | 10% | The year's total, including this invoice, exceeds ₹50,000 |
+| `CONTRACTOR_INDIVIDUAL` | 194C | 1% | This invoice exceeds ₹30,000, or the year's total exceeds ₹1,00,000 |
+| `CONTRACTOR_FIRM` | 194C | 2% | This invoice exceeds ₹30,000, or the year's total exceeds ₹1,00,000 |
+| `COMMISSION` | 194H | 2% | The year's total, including this invoice, exceeds ₹20,000 |
+| `RENT_LAND` | 194I | 10% | Not verified: see below |
+
+Thresholds are "exceeds": a professional fee that brings the year to exactly ₹50,000 owes no TDS. Below the threshold, the computed deduction is `"0"`.
+
+In `TDSGuard.tds_rules`, each rule has `aggregate_threshold`, plus `single_threshold` for 194C; the 194I rent rule has only `monthly_threshold`. No rule has a `threshold` key, so code that reads `["threshold"]` gets a `KeyError`.
+
+```python
+from qwed_tax.guards.tds_guard import TDSGuard
+
+guard = TDSGuard()
+
+result = guard.calculate_deduction(
+    "PROFESSIONAL_FEES",
+    invoice_amount="60000",
+    ytd_payment="0",
+    claimed_deduction="6000",
+)
+# {"verified": True, "deduction": "6000.00", "net_payable": "54000.00",
+#  "claimed_deduction": "6000", "section": "PROFESSIONAL_FEES", "error": None,
+#  "audit_trace": {"rule_id": "TDS_194J", "outcome": "DEDUCTION_REQUIRED", "inputs": {...}}}
+
+if not result["verified"]:
+    # Mismatch, missing claim, or an outcome the guard cannot verify: do not pay
+    raise RuntimeError(f"TDS verification rejected: {result['error']}")
+```
+
+The `audit_trace` inputs record the invoice and year-to-date amounts, the applied thresholds and rate, the table year (`"FY 2025-26"`) and its effective date (`"2025-04-01"`), the computed deduction and the claim.
+
+**Outcomes the guard does not verify.** The guard never verifies a partial deduction. These cases return `verified=False` with an explanatory `error`, and `to_diagnostic()` maps them to `UNVERIFIABLE`:
+
+- **`CATCH_UP_REQUIRED`:** the year's total first exceeds the threshold with this invoice, and earlier payments exist. TDS is then also due on those earlier payments, and the guard does not know what was already deducted from them. An invoice that is the year's first payment, or one after the threshold was already crossed, gets a normal deduction.
+- **`MONTHLY_TEST_UNSUPPORTED`:** rent under 194I has a threshold of ₹50,000 per month or part of a month. Invoice and year-to-date amounts cannot express a monthly test, so every `RENT_LAND` call returns this outcome.
+
+**Other results that are not verified:**
+
+- Without `claimed_deduction`, the result carries the computed `deduction` and `net_payable` with `computed_only: True` and `verified: False`.
+- A claim that does not match returns `verified: False` with `"TDS mismatch: computed deduction is <computed>, claimed deduction is <claimed>."`
+- `invoice_amount` and `ytd_payment` must be finite and non-negative, with at most 1,000 digits either side of the decimal point. Arithmetic that would round fails closed with `"Inputs cannot be computed exactly: the result would be rounded or is out of range."`
+- `service_type` must be ASCII. It is upper-cased and spaces become underscores, so `"professional fees"` matches `PROFESSIONAL_FEES`.
 
 <Warning>
   **TDSGuard fails closed on unknown service types.** `calculate_deduction` now returns `{"verified": False, "error": "No TDS rule configured for service type '<TYPE>'. Cannot verify — block pending rule configuration."}` when `service_type` does not match a configured rule. Previously, unknown service types returned `verified=True` with `deduction="0"`, which `TaxPreFlight._check_invoice_tds` would treat as a clean payment and let through with zero withholding. Any integration that branched on `verified` must now handle `verified=False` for the unknown-rule path.
 </Warning>
 
-<Note>
-  **InputCreditGuard flags default-allow categories.** ITC is "allowed unless specifically blocked" under GST law, so unknown categories still return `verified=True` — but the response now also carries `"unverified_category": True` and `audit_trace.inputs.category_match: "default_allow"`. Consumers that need to distinguish "explicitly eligible" from "allowed by default" should branch on `unverified_category` before posting the credit.
-</Note>
+### Claimed amounts
+
+`TDSGuard`, `ValuationGuard` and `DTAAGuard` compare claimed amounts for exact equality, so they accept only claim forms that every parser reads the same way:
+
+- A plain decimal string of ASCII digits, such as `"6000"` or `"6000.00"`
+- An `int`
+- A finite `Decimal`
+
+The guards reject floats, booleans, signs, exponents (`"6e3"`), separators (`"6_000"`, `"6,000"`), whitespace and non-ASCII digits. Claims must be non-negative, with at most 1,000 digits either side of the decimal point. A rejected claim returns `verified: False` with the error `"Invalid <field>. Expected a non-negative plain decimal string such as \"1000.50\", an int or a Decimal (no float, boolean, sign, exponent, separators or whitespace)."`, and the `audit_trace` outcome is `INVALID_CLAIM` on guards that emit a trace. Equal values match however you write them: `"6000"`, `"6000.00"` and `Decimal("6E+3")` all verify against a computed `6000.00`.
+
+### Numeric input range
+
+Besides `TDSGuard`, `ValuationGuard`, `DTAAGuard`, `InputCreditGuard` and `RemittanceGuard.verify_lrs_limit`, these guards accept only finite numbers with at most 1,000 digits either side of the decimal point:
+
+- `GSTGuard.verify_gst_split`, `SpeculationGuard.verify_setoff` and `TransferPricingGuard.verify_arms_length_price` (risk `INVALID_NUMERIC_INPUT`)
+- `NexusGuard.check_nexus_liability` (`ytd_sales` and `transaction_count`)
+- `CryptoTaxGuard.verify_set_off` (each loss amount) and `verify_flat_tax_rate`, with an `INVALID_INPUT` trace for a rejected loss
+- `DepositRateGuard.verify_fd_rate`
+- `PayrollGuard.verify_gross_to_net` (every `PayrollEntry` amount) and `verify_fica_tax`
+- `WithholdingGuard`, for `tax_liability_last_year`, before the Z3 solver runs
+
+An out-of-range value returns `verified: False` with `"<field> is outside the supported numeric range."`, and a non-numeric or non-finite value returns the parse reason. Arithmetic that would round fails closed with `"Inputs cannot be computed exactly: the result would be rounded or is out of range."` Trailing zeros are still accepted, so a value padded to 1,000 decimal places verifies. Payroll gross-to-net no longer verifies a one-cent discrepancy beyond 28 digits. `CryptoTaxGuard`, `DepositRateGuard` and `verify_fica_tax` parse their inputs, so `NaN` or text such as `"7.5"` no longer raises an exception. `RemittanceGuard.calculate_tcs` raises `ValueError` for an out-of-range amount.
 
 ### CorporateGuard (Loans and valuation)
 
 **Goal:** Corporate Governance (Sec 185/Valuation). **Logic:**
 
-- **RelatedPartyGuard:** Prohibits loans to Directors/Relatives/Holding-Co-Directors unless specific exemptions apply. Also enforces interest rate benchmarking under Section 186.
-- **ValuationGuard:** Deterministically calculates Convertible Note conversion prices (`min(Cap, Discount)`).
+- **RelatedPartyGuard:** Blocks loans to borrowers whose role names a director, partner, board or relative (Section 185), and accepts only a closed list of other roles. Also enforces interest rate benchmarking under Section 186.
+- **ValuationGuard:** Verifies a claimed Convertible Note conversion price or share count against the price it computes (`min(Cap, Discount)`).
 
-**Prohibited borrower roles:** `DIRECTOR`, `DIRECTOR_RELATIVE`, `PARTNER`, `PARTNER_OF_DIRECTOR`, `HOLDING_COMPANY_DIRECTOR`.
+#### RelatedPartyGuard.verify_loan_compliance
+
+`verify_loan_compliance(lender_type, borrower_role, interest_rate, market_rate)` classifies `borrower_role` before it parses the rates, so a Section 185 or unknown role is reported as such even when a rate is malformed.
+
+1. **Section 185 screen.** A role that contains `DIRECTOR`, `PARTNER`, `BOARD` or `RELATIVE` anywhere returns `verified: False` with `risk: "SECTION_185_VIOLATION"`. The match is a deliberate substring check on the upper-cased text, after the guard drops zero-width format characters and applies NFKC folding. So `"board member"`, `"BOARDMEMBER"`, `"partnership firm"`, `"director's son"` and `"Director/Partner"` all block. The message names the matched marker instead of repeating the role text.
+2. **Closed vocabulary.** Only these roles pass the screen (any case; surrounding whitespace ignored; spaces, hyphens and underscores fold to `_`):
+
+   | Role | Accepted forms |
+   | --- | --- |
+   | `EMPLOYEE` | `employee`, `employees` |
+   | `WHOLLY_OWNED_SUBSIDIARY` | `wholly owned subsidiary`, `wholly owned subsidiaries`, `wholly owned subsidiary company` |
+   | `THIRD_PARTY` | `third party`, `third parties`, `unrelated party`, `unrelated parties` |
+   | Unrelated company | `unrelated company`, `unrelated companies` |
+
+   Any other role returns `verified: False` with `risk: "UNKNOWN_BORROWER_ROLE"`. This includes a plain `"subsidiary"` or `"subsidiary company"`, a non-string, non-ASCII text, and text with other punctuation. Section 185(3)(c) exempts only a holding company's loan to its wholly owned subsidiary, so the guard does not accept a subsidiary that is not wholly owned. The guard does not check that the lender is the holding company.
+3. **Section 186 rate check.** For an accepted role, the guard parses both rates and benchmarks `interest_rate` against `market_rate`. A rate that does not parse, is negative, or is outside the supported numeric range returns `risk: "INVALID_RATE_INPUT"` with a message naming the field. A rate of zero is still a rate.
+
+A loan that passes returns the canonical role:
+
+```python
+from qwed_tax.guards.related_party_guard import RelatedPartyGuard
+
+guard = RelatedPartyGuard()
+
+guard.verify_loan_compliance("company", "employee", "8.5", "8.0")
+# {"verified": True, "note": "Loan compliance verified.", "borrower_role": "EMPLOYEE"}
+
+guard.verify_loan_compliance("company", "board member", "8.5", "8.0")
+# {"verified": False, "risk": "SECTION_185_VIOLATION", "message": "..."}
+
+guard.verify_loan_compliance("company", "consultant", "8.5", "8.0")
+# {"verified": False, "risk": "UNKNOWN_BORROWER_ROLE", "message": "..."}
+```
+
+`TaxPreFlight` passes `corporate_action` loan intents to this guard and adds its `message` to `blocks` when the loan does not verify.
+
+**Diagnostics.** Every result carries an `audit_trace` under rule `LOAN_SECTION_185`, `LOAN_SECTION_186` or `LOAN_COMPLIANT`, with rates in canonical text. `RelatedPartyGuard.to_diagnostic()` returns `VERIFIED` for a compliant loan, `UNVERIFIABLE` for an unrecognised borrower role, and `BLOCKED` for other refusals. Before it returns `VERIFIED`, it runs the guard again on the inputs the trace records and requires the same trace.
+
+`NexusGuard`, `RelatedPartyGuard` and `TaxPreFlight` read caller text by its real type and plain value: a `str` or `dict` subclass is read as its plain value, and an object that only claims a type through `__class__` is refused. `lender_type` only appears in the message, so anything other than text reads as `"LENDER"`.
 
 #### ValuationGuard.verify_conversion
+
+`verify_conversion` computes the conversion price as `min(cap, next_round_price × (1 − discount))` and the share count as `investment / price`. It then verifies the agent's `claimed_price`, `claimed_shares` or both. It returns `verified=True` only when at least one claim is given and every claim given equals the computed value exactly.
 
 ```python
 from qwed_tax.guards.valuation_guard import ValuationGuard
@@ -853,25 +1110,41 @@ result = guard.verify_conversion(
     investment="100000",
     cap="5.00",
     discount="0.20",
-    next_round_price="10.00"
+    next_round_price="10.00",
+    claimed_shares="20000",
 )
-# {"verified": True, "deterministic_price": "5.00", "shares_issued": "20000", "method": "CAP"}
+# {"verified": True, "deterministic_price": "5.00", "shares_issued": "20000", "shares_exact": True,
+#  "method": "CAP", "claimed_shares": "20000", "error": None,
+#  "audit_trace": {"rule_id": "SAFE_CONVERSION", "outcome": "CONVERSION_VERIFIED", ...}}
+
+if not result["verified"]:
+    raise RuntimeError(f"Conversion verification rejected: {result['error']}")
 ```
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `investment` | `str` | Yes | Investment amount. Must parse as a Decimal and be strictly positive |
-| `cap` | `str` | Yes | Valuation cap price per share. Must parse as a Decimal and be strictly positive |
-| `discount` | `str` | Yes | Discount rate expressed as a fraction (e.g. `"0.20"` for 20%). Must be `>= 0` and `< 1` |
-| `next_round_price` | `str` | Yes | Price per share in the priced round. Must parse as a Decimal and be strictly positive |
+| `investment` | `Decimal \| str \| int \| float` | Yes | Investment amount. Must parse as a finite Decimal and be strictly positive |
+| `cap` | `Decimal \| str \| int \| float` | Yes | Valuation cap price per share. Must parse as a finite Decimal and be strictly positive |
+| `discount` | `Decimal \| str \| int \| float` | Yes | Discount rate expressed as a fraction (e.g. `"0.20"` for 20%). Must be `>= 0` and `< 1` |
+| `next_round_price` | `Decimal \| str \| int \| float` | Yes | Price per share in the priced round. Must parse as a finite Decimal and be strictly positive |
+| `claimed_price` | `Decimal \| str \| int` | No | The conversion price the agent claims. See [Claimed amounts](#claimed-amounts) |
+| `claimed_shares` | `Decimal \| str \| int` | No | The share count the agent claims. See [Claimed amounts](#claimed-amounts) |
+
+**Results that are not verified:**
+
+- **No claim:** the result carries `deterministic_price`, `shares_issued` and `method` with `computed_only: True` and `verified: False`. `to_diagnostic()` maps it to `UNVERIFIABLE`.
+- **A claim does not match** (outcome `CONVERSION_MISMATCH`): `verified: False` with an error naming the computed and claimed values, for example `"Conversion mismatch: computed price is 3, claimed price is 4."` `to_diagnostic()` maps it to `BLOCKED`.
+- **The share count is not exact** (outcome `SHARES_NOT_EXACT`): when `investment / price` does not terminate (100,000 / 3, for example), or falls outside the supported range, `shares_issued` is `None` and `shares_exact` is `False`. The guard does not model share rounding, so a `claimed_shares` returns `verified: False` and `to_diagnostic()` maps it to `UNVERIFIABLE`. A price-only claim still verifies, and a wrong `claimed_price` is still reported as a mismatch first.
 
 <Note>
   **Fails closed on edge-case inputs.** The guard returns `{"verified": False, "error": "..."}` when:
 
-  - Any input fails to parse as a `Decimal` (`"Invalid numerical input for valuation."`).
+  - Any input fails to parse as a finite `Decimal` (including `"Infinity"` and booleans), or has more than 1,000 digits either side of the decimal point (`"Invalid numerical input for valuation."`).
   - `discount` is outside `[0, 1)` (`"Discount must be between 0 and 1."`). A discount of exactly `1` is rejected because it would force the discounted price to zero; values above `1` would otherwise produce negative shares.
   - `cap`, `next_round_price`, or `investment` is zero or negative (`"Cap, next round price, and investment must be positive."`).
+  - The discounted price cannot be computed without rounding (`"Inputs cannot be computed exactly: the result would be rounded or is out of range."`).
   - The final share price resolves to zero through any other path (`"Final price resolved to zero — cannot compute shares."`).
+  - A claim is not a valid claimed amount (audit trace outcome `INVALID_CLAIM`).
 
   Callers must handle the `verified=False` branch explicitly — there is no exception to catch.
 </Note>
@@ -888,6 +1161,8 @@ result = guard.verify_conversion(
 
 Numeric inputs are parsed through a hardened Decimal helper. Monetary outputs (`allowable_credit`, `excess_tax_lapsed`) are returned as stable plain-string Decimals rather than floats to preserve exact precision across serialization boundaries.
 
+`verify_foreign_tax_credit` verifies the credit the agent claims in `claimed_credit`. It returns `verified=True` only when `claimed_credit` equals the computed `allowable_credit` exactly. Without a claim, the result carries the computed credit with `computed_only: True` and `verified: False`.
+
 ```python
 from qwed_tax.guards.dtaa_guard import DTAAGuard
 
@@ -897,38 +1172,48 @@ guard = DTAAGuard()
 result = guard.verify_foreign_tax_credit(
     foreign_income=1000,
     foreign_tax_paid=200,
-    home_tax_rate=15.0
+    home_tax_rate=15,
+    claimed_credit="150",
 )
-# {"verified": True, "allowable_credit": "150", "excess_tax_lapsed": "50", ...}
+# {"verified": True, "allowable_credit": "150.00", "excess_tax_lapsed": "50.00",
+#  "claimed_credit": "150", "error": None, ...}
 
-# With treaty rate — credit further capped by treaty limit
+# With treaty rate — credit further capped by treaty limit; no claim given
 result = guard.verify_foreign_tax_credit(
     foreign_income=1000,
     foreign_tax_paid=200,
-    home_tax_rate=30.0,
-    foreign_tax_limit_rate=10.0  # Treaty caps at 10%
+    home_tax_rate=30,
+    foreign_tax_limit_rate=10,  # Treaty caps at 10%
 )
-# {"verified": True, "allowable_credit": "100", "excess_tax_lapsed": "100", ...}
+# {"verified": False, "computed_only": True, "allowable_credit": "100.0", "excess_tax_lapsed": "100.0",
+#  "error": "Computed foreign tax credit only. Provide claimed_credit for deterministic verification.", ...}
+
+if not result["verified"]:
+    raise RuntimeError(f"Foreign tax credit not verified: {result['error']}")
 ```
 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `foreign_income` | `Decimal \| str \| int \| float` | Yes | — | Income earned in foreign jurisdiction. Must be finite and non-negative |
 | `foreign_tax_paid` | `Decimal \| str \| int \| float` | Yes | — | Tax paid in foreign jurisdiction. Must be finite and non-negative |
-| `home_tax_rate` | `Decimal \| str \| int \| float` | Yes | — | Home country tax rate (percentage). Must be finite and non-negative |
-| `foreign_tax_limit_rate` | `Decimal \| str \| int \| float` | No | `None` | DTAA treaty rate limit (percentage). Must be non-negative when provided. When `None`, no treaty cap is applied |
+| `home_tax_rate` | `Decimal \| str \| int \| float` | Yes | — | Home country tax rate (percentage). Must be finite, non-negative and at most 100 |
+| `foreign_tax_limit_rate` | `Decimal \| str \| int \| float` | No | `None` | DTAA treaty rate limit (percentage). Must be non-negative and at most 100 when provided. When `None`, no treaty cap is applied |
+| `claimed_credit` | `Decimal \| str \| int` | No | `None` | The foreign tax credit the agent claims. See [Claimed amounts](#claimed-amounts) |
 
 **Response fields:**
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `verified` | `bool` | `True` when inputs are valid and credit is computed. `False` on non-numeric, non-finite, boolean, or negative inputs |
-| `message` | `str` | Human-readable explanation, including the capped amount and the components that produced the cap (Home / Treaty) |
+| `verified` | `bool` | `True` only when `claimed_credit` equals `allowable_credit`. `False` without a claim, on a mismatched or invalid claim, and on invalid inputs |
+| `computed_only` | `bool` | `True` when no `claimed_credit` was given |
+| `claimed_credit` | `str` | The parsed claim, when one was given and valid |
+| `error` | `str \| None` | Why the result is not verified, for example `"FTC mismatch: allowable credit is 150.00, claimed credit is 140."`. `None` when verified |
+| `message` | `str` | Human-readable explanation of the computed credit, including the capped amount and the components that produced the cap (Home / Treaty). It describes the computation, not whether a claim was verified |
 | `allowable_credit` | `str` | Decimal-as-string representation of the allowable FTC. Defaults to `"0"` on validation failure |
 | `excess_tax_lapsed` | `str` | Decimal-as-string representation of foreign tax above the allowable credit |
 
 <Note>
-  The guard **fails closed**: any non-numeric, non-finite (NaN / Infinity), boolean, or negative input returns `verified: False` with a descriptive `message` and zeroed credit fields rather than raising an exception.
+  The guard **fails closed**: any non-numeric, non-finite (NaN / Infinity), boolean, or negative input, a rate above 100, an amount with more than 1,000 digits either side of the decimal point, or arithmetic that would round returns `verified: False` with the reason in both `message` and `error` and zeroed credit fields rather than raising an exception.
 </Note>
 
 ### TransferPricingGuard (arm's length price)
@@ -971,9 +1256,13 @@ result = guard.verify_arms_length_price(
 **Logic:** A foreign company is treated as Indian **Resident** if it fails the Active Business Outside India (ABOI) test **AND** its key management is in India.
 
 **ABOI test criteria (all must be true to pass):**
-- Assets outside India >= 50%
-- Employees outside India >= 50%
-- Payroll outside India >= 50%
+- Assets outside India > 50%
+- Employees outside India > 50%
+- Payroll outside India > 50%
+
+CBDT Circular 6 of 2017 requires less than 50% in India, so exactly 50% outside India does not pass. The guard compares the exact amounts (`outside × 2 > total`), not the rounded ratios. A total of zero does not pass.
+
+`determine_residency` verifies the residency the agent claims in `claimed_residency` (`RESIDENT` or `NON_RESIDENT`, in ASCII; any case, with spaces, hyphens and underscores ignored). It returns `verified=True` only when the claim equals the residency the guard determines.
 
 ```python
 from qwed_tax.guards.poem_guard import PoEMGuard
@@ -991,33 +1280,55 @@ result = guard.determine_residency(
     employees_outside_india=20,     # 20% — fails ABOI
     payroll_total=1000000,
     payroll_outside_india=200000,   # 20% — fails ABOI
-    key_management_location="India"
+    key_management_location="Mumbai",
+    key_management_in_india=True,
+    claimed_residency="RESIDENT",
 )
-# {"verified": True, "residency": "RESIDENT", "is_aboi": False,
+# {"verified": True, "residency": "RESIDENT", "is_aboi": False, "claimed_residency": "RESIDENT",
 #  "metrics": {"assets_outside_ratio": "0.2", "employees_outside_ratio": "0.2", "payroll_outside_ratio": "0.2"},
-#  "reason": "Fails ABOI test AND Key Management is in India (PoEM established)."}
+#  "reason": "Fails ABOI test AND Key Management is in India (PoEM established).", "error": None,
+#  "audit_trace": {"rule_id": "POEM_CBDT_6_2017", "outcome": "RESIDENCY_DETERMINED", ...}}
 ```
+
+With the same figures, `key_management_location="Singapore"`, `key_management_in_india=False` and `claimed_residency="NON_RESIDENT"` verify `NON_RESIDENT` with the reason `"Fails ABOI test BUT Key Management is Outside India."`
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `company_name` | `str` | Yes | Name of the company |
-| `is_foreign_incorp` | `bool` | Yes | Whether incorporated outside India |
+| `company_name` | `str` | Yes | Name of the company. Must be text without unpaired surrogates |
+| `is_foreign_incorp` | `bool` | Yes | Whether incorporated outside India. Must be a real `bool`. When `False`, the residency is `RESIDENT` (incorporated in India) |
 | `turnover_total` | `Decimal \| str \| int \| float` | Yes | Total turnover. Validated for input shape; not used in the ABOI ratio |
 | `turnover_outside_india` | `Decimal \| str \| int \| float` | Yes | Turnover outside India. Validated for input shape; not used in the ABOI ratio |
 | `assets_total` | `Decimal \| str \| int \| float` | Yes | Total assets. Must be non-negative |
 | `assets_outside_india` | `Decimal \| str \| int \| float` | Yes | Assets outside India. Must be non-negative and ≤ `assets_total` |
-| `employees_total` | `int` | Yes | Total employee count. Must be non-negative |
-| `employees_outside_india` | `int` | Yes | Employees outside India. Must be non-negative and ≤ `employees_total` |
+| `employees_total` | `int` | Yes | Total employee count. Must be a non-negative `int` |
+| `employees_outside_india` | `int` | Yes | Employees outside India. Must be a non-negative `int` and ≤ `employees_total` |
 | `payroll_total` | `Decimal \| str \| int \| float` | Yes | Total payroll expense. Must be non-negative |
 | `payroll_outside_india` | `Decimal \| str \| int \| float` | Yes | Payroll expense outside India. Must be non-negative and ≤ `payroll_total` |
-| `key_management_location` | `str` | Yes | Where key management decisions are made |
+| `key_management_location` | `str` | No | Free-text location of key management. Default `None`. The guard reads only exactly `"India"` from it |
+| `key_management_in_india` | `bool` | No (keyword-only) | Whether key management sits in India. Default `None`. Needed when a foreign company fails ABOI, unless `key_management_location` is exactly `"India"` |
+| `claimed_residency` | `str` | No | The residency the agent claims: `RESIDENT` or `NON_RESIDENT` |
+
+**Key management location.** `key_management_in_india` decides where key management sits. From `key_management_location`, the guard reads only exactly `"India"` in ASCII (any case, with surrounding spaces, tabs or line breaks). A no-break space or any other non-ASCII character makes the text unreadable without the flag. No free text can establish that key management is outside India.
+
+The guard needs this fact only for a foreign company that fails ABOI. There, any other text without the flag fails closed with `residency: "UNVERIFIABLE"` and the reason `"Provide key_management_in_india (true or false). key_management_location is free text; only "India" is read from it, and no other text can establish that key management is outside India."` Domestic companies and companies that pass ABOI need no location.
+
+These inputs fail closed on every path, domestic and ABOI included:
+
+- `key_management_in_india` that is not a `bool`: `"key_management_in_india must be a boolean."`
+- `key_management_location` that is not text: `"key_management_location must be text, or omitted."` Text with an unpaired surrogate also fails closed.
+- `key_management_in_india=False` with text that names India: `"key_management_in_india is false, but key_management_location names India."` Text names India when India or Bharat appears as a whole token, even spaced or punctuated (`"Mumbai, India"`, `"I.N.D.I.A"`, `"I N D I A"`). It also names India when the whole text is `IN`, `IND` or `356`, or when the text or one part of it is an India ISO 3166-2 code such as `"Pune, IN-MH"`. `"Indiana"` and `"Key managers in Singapore"` do not name India.
+- `company_name` that is not text: `"company_name must be text."`
+
+The audit trace binds `key_management_location` and `key_management_in_india` on the `RESIDENCY_DETERMINED` and `DOMESTIC_COMPANY` outcomes, so the `proof_ref` covers them. The `INPUT_VALIDATION_FAILED` trace for a location or flag error records the sanitised values, with a non-text location recorded as `null`.
 
 **Response fields:**
 
-The `metrics` object returns each ratio as a stable plain-string Decimal rounded to four decimal places (`ROUND_HALF_UP`). The underlying unrounded ratios are used for the ABOI 50% threshold comparison.
+The `metrics` object returns each ratio as a stable plain-string Decimal rounded to four decimal places (`ROUND_HALF_UP`), for display only. The audit trace records the exact amounts behind the 50% tests.
+
+Without `claimed_residency`, the result carries the determined `residency` with `computed_only: True` and `verified: False`, and `to_diagnostic()` maps it to `UNVERIFIABLE`. A claim that differs returns `verified: False` with `"Residency mismatch: determined <residency>, claimed <claim>."`. A claim outside the two values returns `"Invalid claimed_residency. Expected RESIDENT or NON_RESIDENT."`
 
 <Note>
-  The guard **fails closed** with `{"verified": False, "residency": "UNVERIFIABLE", "reason": "..."}` when any numeric input is non-numeric, non-finite, boolean, or negative, or when an "outside India" component exceeds its total (assets, employees, or payroll).
+  The guard **fails closed** with `{"verified": False, "residency": "UNVERIFIABLE", "reason": "..."}` when any numeric input is non-numeric, non-finite, boolean, or negative, when `is_foreign_incorp` is not a `bool` or an employee count is not an `int`, when an "outside India" component exceeds its total (assets, employees, or payroll), when `company_name` is not text, when a key-management input is invalid or conflicting, or when a foreign company fails ABOI and neither `key_management_in_india` nor exactly `"India"` says where key management sits.
 </Note>
 
 ### RemittanceGuard (FEMA/LRS)
@@ -1025,10 +1336,46 @@ The `metrics` object returns each ratio as a stable plain-string Decimal rounded
 **Goal:** Prevent forex violations. **Logic:**
 
 - **LRS Limit:** Enforces \$250,000 annual limit per PAN.
-- **Prohibited List:** Blocks Gambling, Lottery, Racing, and **Margin Trading**.
+- **Prohibited purposes:** Blocks gambling, betting, lottery, racing, sweepstakes, margin trading and similar purposes (FEMA Schedule I and LRS). See [Purpose screen](#purpose-screen).
 - **TCS Logic:** Applies 20% tax for generic remittance, 5% for Education/Medical. Education with loan funding is 0.5%. Threshold exemption of INR 7,00,000.
 
 `verify_lrs_limit` accepts `Decimal`, `str`, `int`, or `float` for `amount_usd` and `financial_year_usage`. Non-numeric, non-finite, or boolean inputs fail closed with `{"verified": False, "error": "BLOCKED: ..."}`. Negative values for either parameter are also rejected (`"BLOCKED: Remittance amount must be non-negative."` / `"BLOCKED: Financial year usage must be non-negative."`) so a negative usage can't push a real transaction back under the \$250,000 LRS cap. `calculate_tcs` returns a `Decimal` and raises `ValueError` on invalid numeric input.
+
+#### Purpose screen
+
+**Prohibited purposes.** `verify_lrs_limit` matches prohibited purposes as whole words or phrases, so `"EMBRACING"` and `"TERRACING"` do not read as `"RACING"`. The screen covers, among others:
+
+- the words gambling, betting, wager, casino, lottery and lotto, racing, sweepstakes, poker, roulette and jackpot, with their listed inflections (`better` is not one of them);
+- the phrases margin trading, margin calls, forex trading, horse race, football pools, banned or proscribed magazines, online gaming, money gaming and gaming winnings;
+- glued forms such as `MARGINTRADING` and `SPORTSBETTING`.
+
+`gaming` on its own is not prohibited, since it also covers video games; it fails closed as `UNKNOWN_PURPOSE`. Format characters (a zero-width space or word joiner) and full-width letters cannot hide a prohibited word.
+
+**Purpose codes.** `verify_lrs_limit` verifies only a recognised purpose code, written in plain ASCII. It ignores case, drops leading and trailing whitespace, hyphens and underscores, and reads runs of them inside the text as one underscore, so `Medical-Treatment` matches `medical_treatment`. Run-together forms such as `medicaltreatment`, and any non-ASCII character (including a no-break space), make the purpose unrecognised. RBI purpose codes such as `S1107` are not accepted.
+
+| Purpose code | Accepted aliases |
+| --- | --- |
+| `education` | `study`, `studies`, `study_abroad`, `studies_abroad`, `tuition` |
+| `medical_treatment` | `medical`, `medical_expenses` |
+| `travel` | `private_visit`, `tourism` |
+| `business_travel` | `business_trip` |
+| `tour_package` | `overseas_tour_package` |
+| `maintenance_of_relatives` | `family_maintenance` |
+| `investment` | `overseas_investment`, `equity_investment`, `debt_investment`, `mutual_funds` |
+| `property_purchase` | `purchase_of_property`, `immovable_property` |
+| `gift`, `donation`, `emigration`, `employment` | None |
+
+**Check order.** The first check that fails decides the result:
+
+1. A malformed amount or usage (`INVALID_INPUT`), or a negative one (`NEGATIVE_AMOUNT`, `NEGATIVE_USAGE`): `BLOCKED`.
+2. A purpose that names a prohibited one anywhere in the text, such as `lottery tickets` or `education and lottery`: outcome `PROHIBITED` under FEMA Schedule I, `BLOCKED`.
+3. Any other purpose that is not a recognised code, including free text: `UNKNOWN_PURPOSE`, `verified: False`. `RemittanceGuard.to_diagnostic()` returns `UNVERIFIABLE`, although the `error` string still starts with `BLOCKED:`.
+4. An amount or usage with more than 1,000 digits either side of the decimal point: `OUT_OF_RANGE`, `BLOCKED`.
+5. The \$250,000 limit, in exact arithmetic: `INEXACT` (the sum would lose a nonzero digit) or `LIMIT_EXCEEDED`, `BLOCKED`. Otherwise `WITHIN_LIMIT`, verified.
+
+`WITHIN_LIMIT` and `LIMIT_EXCEEDED` results include the canonical `purpose` (for example `"EDUCATION"`) in the result and the audit trace.
+
+The purpose screen applies to `verify_lrs_limit` only. `calculate_tcs` still matches purposes by substring, as the table below describes.
 
 | Purpose | TCS rate | Notes |
 | --- | --- | --- |
