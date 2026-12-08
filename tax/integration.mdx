@@ -257,6 +257,10 @@ result.status                # TaxDiagnosticStatus.VERIFIED
 resolve_proof_ref(result)    # True
 result.audit_trace["inputs"]["checks_not_run"]
 # ["itc_eligibility", "gst_split", "rcm_applicability"]
+
+if not result.is_authoritative:
+    # UNVERIFIABLE or BLOCKED: stop and escalate
+    raise RuntimeError(f"Pre-flight refused: {result.agent_message}")
 ```
 
 ### Redacting block reasons in untrusted contexts
@@ -400,7 +404,7 @@ report = preflight.audit_transaction({
 | `amount` | `float` | InputCreditGuard, TDSGuard |
 | `tax_paid` | `float` | InputCreditGuard (at most 40% of `amount`, the taxable value excluding GST, plus paise rounding) |
 | `service_type` | `str` | TDSGuard |
-| `ytd_payment` | `float` | TDSGuard |
+| `ytd_payment` | `float` | TDSGuard (read it from your payment ledger, never from the agent; see [TDS deduction claims](#tds-deduction-claims)) |
 | `claimed_deduction` | `str` | TDSGuard |
 
 ### Capital gains date validation
@@ -422,7 +426,7 @@ report = preflight.audit_transaction({
 
 ### TDS deduction claims
 
-`action="pay_invoice"` requires `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. `TaxPreFlight` allows the payment only when the TDS diagnostic is `VERIFIED` with a resolving `proof_ref`. The required deduction is then surfaced in `advisories`, written in canonical form from the proven trace:
+For `action="pay_invoice"`, you must pass `claimed_deduction`: the TDS the agent will withhold from the invoice. `TDSGuard` computes the deduction from the FY 2025-26 rules and compares the claim with it exactly. You get `allowed=True` only when the TDS diagnostic is `VERIFIED` with a resolving `proof_ref`. The report then gives the required deduction in `advisories`, written in canonical form from the proven trace:
 
 ```python
 report = preflight.audit_transaction({
@@ -434,9 +438,21 @@ report = preflight.audit_transaction({
 })
 # report["allowed"] = True
 # report["advisories"] = ["TDS Required: Deduct 6000 from payment."]
+
+if not report["allowed"]:
+    # Do not pay: escalate the blocked invoice for review
+    raise RuntimeError("Invoice payment blocked by TaxPreFlight")
 ```
 
-`amount` stays the gross invoice amount. `TaxPreFlight` decides whether the payment may go ahead; it does not withhold the TDS or execute the payment. Read the net amount from `TDSGuard.calculate_deduction(...)["net_payable"]` if you need it.
+`amount` stays the gross invoice amount. `TaxPreFlight` decides whether the payment may go ahead; it does not withhold the TDS or execute the payment.
+
+<Warning>
+  **`allowed=True` does not bind the amount you pay.** The report does not check what you send to the payment provider. You must pay the net amount: the gross `amount` minus the verified deduction in `advisories`. Here that is 60000 minus 6000, so you pay 54000. `TDSGuard.calculate_deduction(...)["net_payable"]` returns the same net amount. If you send the gross amount, the vendor is paid without TDS withheld.
+</Warning>
+
+<Warning>
+  **You must supply `ytd_payment` from a trusted source.** `TDSGuard` uses the intent's `ytd_payment` as given and does not look up earlier payments. If the agent reports `0` despite earlier payments to the vendor, a deduction lower than the law requires can verify, and the catch-up check never fires. Read `ytd_payment` from your own payment ledger, for this vendor and this financial year. Never take it from the agent's output.
+</Warning>
 
 Every other result blocks the payment:
 

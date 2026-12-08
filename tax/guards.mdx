@@ -47,9 +47,9 @@ Use it when you need a single, uniform shape across guards (for API responses, g
 
 - **`VERIFIED`** — the tax decision was deterministically proven. `proof_ref` MUST be present. Downstream gates MAY admit for control flow.
 - **`UNVERIFIABLE`** — the decision could not be proven (insufficient evidence, computation-only mode, unknown rule). `proof_ref` MUST be `None`. Gates MUST NOT admit.
-- **`BLOCKED`** — verification could not even be attempted (missing fields, parse error, unsupported service). `proof_ref` MUST be `None`. Gates MUST NOT admit.
+- **`BLOCKED`** — the check refuted the claim, or verification could not be attempted. Examples: a claim that does not match the computed value, missing fields, a parse error, an unsupported service. `proof_ref` MUST be `None`. Gates MUST NOT admit.
 
-Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `developer_fields.constraint_id`, not in the status.
+Richer distinctions (e.g. "below threshold" vs. "unknown service") live in `developer_fields.constraint_id`, not in the status. `BLOCKED` does not tell you whether the check ran. Read `developer_fields` (for `TDSGuard`, the `error` text) for the reason.
 
 <Warning>
   **Authority contract.** Admit a verdict for control flow only when `is_authoritative` is `True`, or `resolve_proof_ref(result)` returns `True`. Both recompute the hash of the `audit_trace` and compare it with `proof_ref`, so a trace edited after construction is no longer authoritative. A `proof_ref` that is merely present is not enough. A `VERIFIED` result without a resolving `proof_ref` cannot be built: the dataclass raises `ValueError`. `TaxPreFlight` admits a guard result only when its diagnostic is `VERIFIED` and `is_authoritative`.
@@ -140,7 +140,7 @@ diag = TaxDiagnosticResult.unverifiable(
     developer_fields={"constraint_id": "TDS_194J_BELOW_THRESHOLD"},
 )
 
-# BLOCKED — verification could not be attempted
+# BLOCKED — the claim was refuted, or verification could not be attempted
 diag = TaxDiagnosticResult.blocked(
     agent_message="Unknown service type. Cannot determine deduction.",
     developer_fields={"constraint_id": "TDS_UNKNOWN"},
@@ -472,6 +472,9 @@ result = guard.verify_reciprocity(
 # {"verified": True, "withholding_state": State.NJ, "claimed_withholding_state": State.NJ,
 #  "reason": "Reciprocity Agreement exists between NJ and PA. Withhold for Residence (NJ)."}
 
+if not result["verified"]:
+    raise RuntimeError(f"Reciprocity verification rejected: {result['message']}")
+
 # Without a claim, the guard only computes the state
 guard.verify_reciprocity("NJ", "PA")
 # {"verified": False, "computed_only": True, "withholding_state": State.NJ,
@@ -523,6 +526,10 @@ result = guard.verify_address(Address(
 ))
 # {"verified": False, "heuristic_only": True, "zip_prefix_matches_state": True,
 #  "message": "Zip prefix is consistent with NJ, but the address itself was not verified (no postal lookup). Manual review required."}
+
+if result.get("zip_prefix_matches_state") is not True:
+    raise ValueError(f"Address rejected: {result['message']}")
+# A prefix match is only a hint: send the address to manual review
 ```
 
 <Note>
@@ -757,6 +764,9 @@ result = guard.verify_classification(
 )
 # {"classification": "Speculative Business Income", "tax_treatment": "Added to Total Income (Slab Rate)",
 #  "head": "SPECULATIVE_BUSINESS", "verified": True, "claimed_head": "SPECULATIVE_BUSINESS", "error": None}
+
+if not result["verified"]:
+    raise RuntimeError(f"Tax head verification rejected: {result.get('error')}")
 ```
 
 <Note>
@@ -961,7 +971,11 @@ InputCreditGuard.to_diagnostic(result).status
 
 **Goal:** Verify the TDS deduction an agent claims before it pays a vendor invoice.
 
-`calculate_deduction(service_type, invoice_amount, ytd_payment, claimed_deduction=None)` computes the deduction on the current invoice from the FY 2025-26 table (Finance Act 2025, in force from 1 April 2025). It returns `verified=True` only when `claimed_deduction` equals the computed deduction exactly, with no rounding or tolerance. `ytd_payment` is what you already paid the vendor in the financial year, before this invoice.
+`calculate_deduction(service_type, invoice_amount, ytd_payment, claimed_deduction=None)` computes the deduction on the current invoice from the FY 2025-26 table (Finance Act 2025, in force from 1 April 2025). You pass the deduction the agent claims as `claimed_deduction`. You get `verified=True` only when it equals the computed deduction exactly, with no rounding or tolerance. You pass as `ytd_payment` what you already paid the vendor in the financial year, before this invoice.
+
+<Warning>
+  **The guard trusts `ytd_payment`.** It does not look up earlier payments. If an agent reports `"0"` despite earlier payments to the vendor, the threshold and catch-up tests run on that false history, and a deduction lower than the law requires can verify. Read `ytd_payment` from your own payment ledger, for this vendor and this financial year. Never take it from the agent's output.
+</Warning>
 
 | Service type | Section | TDS rate | TDS is due when |
 | --- | --- | --- | --- |
@@ -989,6 +1003,10 @@ result = guard.calculate_deduction(
 # {"verified": True, "deduction": "6000.00", "net_payable": "54000.00",
 #  "claimed_deduction": "6000", "section": "PROFESSIONAL_FEES", "error": None,
 #  "audit_trace": {"rule_id": "TDS_194J", "outcome": "DEDUCTION_REQUIRED", "inputs": {...}}}
+
+if not result["verified"]:
+    # Mismatch, missing claim, or an outcome the guard cannot verify: do not pay
+    raise RuntimeError(f"TDS verification rejected: {result['error']}")
 ```
 
 The `audit_trace` inputs record the invoice and year-to-date amounts, the applied thresholds and rate, the table year (`"FY 2025-26"`) and its effective date (`"2025-04-01"`), the computed deduction and the claim.
@@ -1098,6 +1116,9 @@ result = guard.verify_conversion(
 # {"verified": True, "deterministic_price": "5.00", "shares_issued": "20000", "shares_exact": True,
 #  "method": "CAP", "claimed_shares": "20000", "error": None,
 #  "audit_trace": {"rule_id": "SAFE_CONVERSION", "outcome": "CONVERSION_VERIFIED", ...}}
+
+if not result["verified"]:
+    raise RuntimeError(f"Conversion verification rejected: {result['error']}")
 ```
 
 | Parameter | Type | Required | Description |
@@ -1166,6 +1187,9 @@ result = guard.verify_foreign_tax_credit(
 )
 # {"verified": False, "computed_only": True, "allowable_credit": "100.0", "excess_tax_lapsed": "100.0",
 #  "error": "Computed foreign tax credit only. Provide claimed_credit for deterministic verification.", ...}
+
+if not result["verified"]:
+    raise RuntimeError(f"Foreign tax credit not verified: {result['error']}")
 ```
 
 | Parameter | Type | Required | Default | Description |
