@@ -114,8 +114,13 @@ Every `/verify/*` endpoint, the Verification Context routes, `POST /agents/{agen
 - **`api_key_id`**: the API key that authenticated the request. `null` for signed-in sessions, the audit seed, the agent route, and older rows.
 - **`verifier_version`**: the QWED server version that wrote the row.
 - **`latency_ms`**: whole milliseconds from the start of the HTTP request to when QWED began writing the audit row, before it waits for the append lock. `null` for rows written outside a request and for older rows.
+- **`engine_versions`**: in releases after v15.0.1, the Python, SymPy, SQLGlot and z3-solver releases installed in the server process that wrote the row, as JSON text such as `{"python":"3.15.0","sqlglot":"30.38.0","sympy":"1.14.0","z3-solver":"5.5.0.0"}`. Within the dependency ranges one QWED version allows, two installs can run different releases of these engines, and those releases decide verdicts. The value is the process's inventory, the same on every row it writes, so it doesn't say which engine ran. `null` for older rows.
 
-The entry hash covers all four fields, so changing or clearing them on a stored row fails verification. Rows written before these fields existed still verify.
+The entry hash covers all five fields, so changing or clearing them on a stored row fails verification. Rows written before a field existed still verify while that field is `null`. Setting `engine_versions` on a row written before QWED recorded it fails verification.
+
+<Warning>
+A release from v15.0.1 or earlier can't verify a row whose hash covers `engine_versions`. Upgrade every process that writes to or verifies the audit database together, and don't roll back to an older release once the new one has written a row. On startup, the new release adds the `engine_versions` column to an existing audit log table.
+</Warning>
 
 #### Model translations in the audit row
 
@@ -227,12 +232,12 @@ GET /admin/compliance/export/csv?organization_id={org_id}&start={start}&end={end
 Each row carries the stored verdict and admission, so the file shows the decision QWED made for each request:
 
 ```csv
-ID,Timestamp,User ID,API Key ID,Verifier Version,Domain,Query,Verdict,Admission,Is Verified (legacy),Result,Latency (ms),Entry Hash,HMAC Signature,Chain Status
-42,2026-10-21T12:00:00+00:00,3,7,9.0.0,MATH,x**2 + 2*x + 1 = (x+1)**2,VERIFIED,ADMIT,Yes,"{""status"": ""VERIFIED"", ...}",184,3b1f...a9c2,9d4e...07ab,Chained
+ID,Timestamp,User ID,API Key ID,Verifier Version,Domain,Query,Verdict,Admission,Is Verified (legacy),Result,Latency (ms),Engine Versions,Entry Hash,HMAC Signature,Chain Status
+42,2026-10-21T12:00:00+00:00,3,7,9.0.0,MATH,x**2 + 2*x + 1 = (x+1)**2,VERIFIED,ADMIT,Yes,"{""status"": ""VERIFIED"", ...}",184,,3b1f...a9c2,9d4e...07ab,Chained
 ```
 
-- `Verdict` and `Admission` are the stored values, as `GET /audit/logs` returns them. A value QWED didn't record is an empty cell.
-- `Domain` names the verification engine. Natural-language requests use `NATURAL_LANGUAGE`. Rows written before that fix read `MATH`, because the domain is part of the signed entry.
+- `Verdict`, `Admission` and `Engine Versions` are the stored values, as `GET /audit/logs` returns them. A value QWED didn't record is an empty cell.
+- `Domain` is the label the writing route passed and QWED stored as given: the route's verification type, or the sample label for `POST /audit/seed` rows. It doesn't record which engine ran. Natural-language requests use `NATURAL_LANGUAGE`. Rows written before that fix read `MATH`, because the domain is part of the signed entry.
 - Nothing is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so a spreadsheet doesn't run it as a formula.
 - The file holds at most the newest 1,000 rows of the period, newest first. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`. Split a long audit period into shorter `start`/`end` windows to collect every row.
 

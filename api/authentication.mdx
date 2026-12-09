@@ -446,7 +446,7 @@ Get audit logs for the current organization, newest first.
 | `status` | string | — | Filter by `verified` or `blocked` |
 | `before` | integer | — | Return only rows older than this log ID. Pass the `next_before` value from the previous page |
 
-Each entry includes `verdict`, the verdict stored in the row's result, `admission`, the admission decision its route made, and `entry_hash`, the row's hash in the signed audit chain. Each entry also records who wrote it (`api_key_id`) and with which server release (`verifier_version`).
+Each entry includes `verdict`, the verdict stored in the row's result, `admission`, the admission decision its route made, and `entry_hash`, the row's hash in the signed audit chain. Each entry also records who wrote it (`api_key_id`), with which server release (`verifier_version`), and which Python and engine releases that server had installed (`engine_versions`).
 
 ```json
 {
@@ -465,7 +465,8 @@ Each entry includes `verdict`, the verdict stored in the row's result, `admissio
       "created_at": "2026-10-21T12:00:00+00:00",
       "entry_hash": "3b1f...a9c2",
       "api_key_id": "7",
-      "verifier_version": "8.0.0"
+      "verifier_version": "8.0.0",
+      "engine_versions": "{\"python\":\"3.15.0\",\"sqlglot\":\"30.38.0\",\"sympy\":\"1.14.0\",\"z3-solver\":\"5.5.0.0\"}"
     }
   ]
 }
@@ -483,8 +484,9 @@ Each entry includes `verdict`, the verdict stored in the row's result, `admissio
 | `api_key_id` | ID (as a string) of the API key that authenticated the request. `null` for rows written from a signed-in user session, by `POST /audit/seed`, or by `POST /agents/{agent_id}/verify` (which authenticates with an agent token), and for rows written before QWED recorded it |
 | `verifier_version` | The QWED server version that wrote the row. `null` for rows written before QWED recorded it |
 | `latency_ms` | Whole milliseconds from the start of the HTTP request to when QWED began writing the audit row, before it waits for the append lock. It includes the verifier, any LLM call, and everything else before that point. QWED measures it itself and never reads it from the verifier's or caller's result. `null` for rows written outside an HTTP request and for rows written before QWED recorded it |
+| `engine_versions` | In releases after v15.0.1, the Python, SymPy, SQLGlot and z3-solver releases installed in the server process that wrote the row, as stored JSON text with sorted keys and no whitespace (keys `python`, `sqlglot`, `sympy`, `z3-solver`). An engine that isn't installed is `null` inside the text. QWED reads the releases from the process itself, never from the verifier's or caller's result. Every row from one process carries the same value, whether or not its route ran a given engine, so it doesn't say which engine decided the row. `null` for rows written before QWED recorded it |
 
-The entry hash covers `admission`, `api_key_id`, `verifier_version`, and `latency_ms`. Changing or clearing any of them on a stored row fails [integrity verification](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
+The entry hash covers `admission`, `api_key_id`, `verifier_version`, `latency_ms`, and `engine_versions`. Changing or clearing any of them on a stored row fails [integrity verification](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
 
 <Warning>
 `verdict` is not an admission decision. `VERIFIED` means the check ran to a proof, not that the claim holds. A disproven identity or code proven unsafe is `VERIFIED` with `status` `blocked`. Don't gate on `verdict` or `status`. Read `admission` for the decision the route made.
@@ -510,7 +512,7 @@ A `before` ID that is not a log in your organization, or is outside the SQL `BIG
 
 Get detailed information for a single audit log entry. Returns `404` for a log ID outside your organization or outside the SQL `BIGINT` range.
 
-The response has the same `verdict`, `status`, `admission`, `api_key_id`, and `verifier_version` fields as the list, plus the row's full chain entry as stored:
+The response has the same `verdict`, `status`, `admission`, `api_key_id`, `verifier_version`, and `engine_versions` fields as the list, plus the row's full chain entry as stored:
 
 | Field | Description |
 |-------|-------------|
@@ -537,7 +539,7 @@ curl --fail-with-body -D headers.txt -o audit.csv \
   "http://localhost:8000/audit/export?start=2026-10-01T00:00:00Z"
 ```
 
-The file has the same columns as [`GET /admin/compliance/export/csv`](/api/endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, and `Latency (ms)` are the stored values, as `verdict`, `admission`, and `latency_ms` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
+The file has the same columns as [`GET /admin/compliance/export/csv`](/api/endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Engine Versions`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, `Latency (ms)`, and `Engine Versions` are the stored values, as `verdict`, `admission`, `latency_ms`, and `engine_versions` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
 
 Rows are newest first, ordered by timestamp and then by ID. The export holds at most the newest 1,000 rows. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`; CORS exposes it to browser clients on allowed origins.
 
