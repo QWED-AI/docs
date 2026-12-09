@@ -29,7 +29,7 @@ docker compose -f deploy/docker-compose.yml ps
 Compose builds the API server from the repository's `Dockerfile` (the `server` target) and waits for Postgres, Redis, and Jaeger to report healthy before it starts the API.
 
 <Warning>
-Compose refuses to start while `QWED_CORS_ORIGINS`, `API_KEY_SECRET`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, or `DATABASE_URL` is empty. The Postgres container refuses to start while `POSTGRES_PASSWORD` is empty, and the Grafana container refuses to start while `GF_SECURITY_ADMIN_PASSWORD` is empty.
+Compose refuses to start while `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, or `DATABASE_URL` is empty. The Postgres container refuses to start while `POSTGRES_PASSWORD` is empty, and the Grafana container refuses to start while `GF_SECURITY_ADMIN_PASSWORD` is empty.
 </Warning>
 
 ## Services
@@ -62,7 +62,6 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 QWED_CORS_ORIGINS=https://app.yourcompany.com
 # Generate each secret separately and keep it:
 #   python -c "import secrets; print(secrets.token_urlsafe(48))"
-API_KEY_SECRET=
 # Changing them invalidates issued tokens and API keys, or breaks the signed
 # audit chain. The lookup secret must differ from the JWT secret.
 QWED_JWT_SECRET_KEY=
@@ -145,7 +144,7 @@ docker run -d -p 8000:8000 \
   qwedai/qwed-verification:11.0.0
 ```
 
-The server refuses to start without any of `QWED_CORS_ORIGINS`, `API_KEY_SECRET`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
+The server refuses to start without any of `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Images from v5.1.2 to v15.0.1, including the `11.0.0` tag above, also refuse to start without `API_KEY_SECRET`. Releases after v15.0.1 ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
 
 The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. If you keep the values in a `.env` file instead, pass it with `--env-file .env`.
 
@@ -375,7 +374,7 @@ scrape_configs:
 ## Security
 
 1. **Always use HTTPS** in production
-2. **Set `API_KEY_SECRET`** — mandatory, no default value
+2. **Set `API_KEY_SECRET` on v5.1.2 to v15.0.1**: these releases refuse to start without it, and later releases ignore it
 3. **Set `QWED_CORS_ORIGINS`** — mandatory, explicitly list allowed origins
 4. **Set strong API keys**
 5. **Enable rate limiting**

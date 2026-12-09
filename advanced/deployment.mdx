@@ -61,7 +61,6 @@ cp deploy/.env.example deploy/.env
 QWED_CORS_ORIGINS=https://app.yourcompany.com
 # Generate each secret separately and keep it:
 #   python -c "import secrets; print(secrets.token_urlsafe(48))"
-API_KEY_SECRET=
 # Changing them invalidates issued tokens and API keys, or breaks the signed
 # audit chain. The lookup secret must differ from the JWT secret.
 QWED_JWT_SECRET_KEY=
@@ -150,7 +149,7 @@ docker run -d -p 8000:8000 \
   qwedai/qwed-verification:11.0.0
 ```
 
-Omit `DATABASE_URL` to use the SQLite database in the `qwed-data` volume. The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. The same applies to the signing-key command below.
+Omit `DATABASE_URL` to use the SQLite database in the `qwed-data` volume. Images from v5.1.2 to v15.0.1, including the `11.0.0` tag above, refuse to start without `API_KEY_SECRET`. Releases after v15.0.1 ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. The same applies to the signing-key command below.
 
 ### Attestation signing key
 
@@ -202,7 +201,9 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    cp -n deploy/kubernetes/secret.yaml.example ../qwed-secret.yaml
    chmod 600 ../qwed-secret.yaml
    ```
-   The template ships with empty values for `DATABASE_URL`, `API_KEY_SECRET`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, the optional `QWED_SIGNING_KEY`, and the LLM provider keys. Fill in every value not marked optional, and the key of the provider you use. The server refuses to start while the JWT or lookup secret is empty, and fails closed on the first audit write while the audit secret is empty. The Secret holds `DATABASE_URL` (not the ConfigMap) because it contains credentials.
+   The template ships with empty values for `DATABASE_URL`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, the optional `QWED_SIGNING_KEY`, and the LLM provider keys. Fill in every value not marked optional, and the key of the provider you use. The server refuses to start while the JWT or lookup secret is empty, and fails closed on the first audit write while the audit secret is empty. The Secret holds `DATABASE_URL` (not the ConfigMap) because it contains credentials.
+
+   The template no longer lists `API_KEY_SECRET`, but images from v5.1.2 to v15.0.1, including the `11.0.0` tag the Deployment pins, refuse to start without it. While you run one of them, add `API_KEY_SECRET` with a generated value under `stringData` in your copy.
 
    `cp -n` leaves a copy you have already filled in as it is. The repository never commits a copy outside its checkout, and switching releases does not overwrite it. Keep the copy out of any other repository as well.
    ```bash
@@ -317,7 +318,7 @@ Run one worker per database. Every verification request appends an audit row, an
 |----------|-------------|---------|----------|
 | `DATABASE_URL` | Postgres connection string | `sqlite:///./qwed.db` | Yes (Prod) |
 | `REDIS_URL` | Redis connection string | `redis://localhost:6379/0` | Yes (Prod) |
-| `API_KEY_SECRET` | Secret key for signing JWTs | None (must be set) | **YES** |
+| `API_KEY_SECRET` | Nothing reads its value. Releases from v5.1.2 to v15.0.1 refuse to start without it. Releases after v15.0.1 ignore it | None | v5.1.2 to v15.0.1 only |
 | `QWED_CORS_ORIGINS` | Comma-separated list of allowed CORS origins | None (must be set) | **YES** |
 | `QWED_SKIP_ENV_INTEGRITY_CHECK` | Set to `true` to bypass startup environment integrity check | `false` | No |
 | `QWED_ALLOWED_STARTUP_PTH_FILES` | Comma-separated `.pth` startup hooks to allow at startup. A plain name (`my_hook.pth`) is allowed but still scanned for suspicious patterns. A digest pin (`my_hook.pth:sha256:<64 hex>`) is allowed only while the file's SHA-256 matches, and isn't scanned. A malformed pin stops the server at startup. See [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities) | Unset | No |
@@ -332,10 +333,6 @@ Run one worker per database. Every verification request appends an audit row, an
 | `QWED_METRICS_OPERATOR_USER_IDS` | Comma-separated user IDs allowed to read `/metrics`. Empty denies every caller | None | No |
 | `UVICORN_HOST` | Bind address of the API server in the Docker image | `0.0.0.0` | No |
 | `UVICORN_PORT` | Port of the API server in the Docker image. The image's health check follows it | `8000` | No |
-
-<Warning>
-`API_KEY_SECRET` no longer has a default value. The server will refuse to start if it is not set. This prevents accidental deployment with a weak default secret.
-</Warning>
 
 ### Security configuration
 | Variable | Description | Default |
@@ -405,7 +402,7 @@ Before going to production, ensure the following:
 - [ ] Enable persistence (RDB/AOF).
 
 ### 3. Security
-- [ ] **Set `API_KEY_SECRET`**: This is mandatory — generate a secure value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+- [ ] **Set `API_KEY_SECRET` on v5.1.2 to v15.0.1**: These releases refuse to start without it. Generate a value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Releases after v15.0.1 ignore it.
 - [ ] **Set `QWED_CORS_ORIGINS`**: Explicitly list your allowed origins (e.g., `https://app.yourcompany.com`). The server will not start without this.
 - [ ] **Set `QWED_AUDIT_SECRET_KEY`**: Required. The server will not start without it. Store it in a secrets manager and don't rotate it without archiving the existing audit trail.
 - [ ] **Leave `QWED_ENABLE_AUDIT_SEED` unset**: Keeps `POST /audit/seed` disabled so sample rows never enter the production audit trail.
