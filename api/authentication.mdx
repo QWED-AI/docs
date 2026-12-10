@@ -519,6 +519,10 @@ The response has the same `verdict`, `status`, `admission`, `api_key_id`, `verif
 | `entry_hash` | The row's own hash |
 | `previous_hash` | The hash of the previous row in your organization's chain. `null` for the first row of a chain segment |
 | `hmac_signature` | The row's HMAC-SHA256 signature under `QWED_AUDIT_SECRET_KEY` |
+| `proof_evidence` | In releases after v15.0.1, the exact text whose SHA-256 is the row's `proof_ref`, so you can rebuild the `proof_ref` from the row. QWED stores it only when it is at most 64,000 characters. `null` for rows without a `proof_ref`, for longer evidence, and for rows written before QWED recorded it |
+| `proof_evidence_chars` | In releases after v15.0.1, the length of that text in characters, recorded even when the text was too long to store. `null` for rows without a `proof_ref` and for rows written before QWED recorded it |
+
+The entry hash covers `proof_evidence` and `proof_evidence_chars`. Setting either on an older row, or changing or clearing either on a newer row, fails integrity verification. `GET /audit/logs` doesn't return these two fields.
 
 These fields identify the chain entry. To check that it is intact, call [`GET /admin/compliance/verify/{log_id}`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
 
@@ -539,7 +543,7 @@ curl --fail-with-body -D headers.txt -o audit.csv \
   "http://localhost:8000/audit/export?start=2026-10-01T00:00:00Z"
 ```
 
-The file has the same columns as [`GET /admin/compliance/export/csv`](/api/endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Engine Versions`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, `Latency (ms)`, and `Engine Versions` are the stored values, as `verdict`, `admission`, `latency_ms`, and `engine_versions` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
+The file has the same columns as [`GET /admin/compliance/export/csv`](/api/endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Engine Versions`, `Proof Evidence`, `Proof Evidence Chars`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, `Latency (ms)`, and `Engine Versions` are the stored values, as `verdict`, `admission`, `latency_ms`, and `engine_versions` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Proof Evidence` and `Proof Evidence Chars` are the stored `proof_evidence` and `proof_evidence_chars`, as on [`GET /audit/logs/{log_id}`](#get-%2Faudit%2Flogs%2F). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
 
 Rows are newest first, ordered by timestamp and then by ID. The export holds at most the newest 1,000 rows. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`; CORS exposes it to browser clients on allowed origins.
 
