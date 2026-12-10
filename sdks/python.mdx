@@ -289,6 +289,8 @@ The server can run only the maths, code, and SQL engines again. A `VERIFIED` ans
 
 No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
+In releases after v15.0.1, the server computes the fresh `proof_ref` the way the token says its own was ([`qwed.proof_encoding`](/advanced/attestations#how-the-proof_ref-is-computed)). A token that names `canonical-json-1` is compared with the fresh result's canonical `proof_ref`. A token that names no encoding, such as one issued by an earlier release, is compared with the `proof_ref` that `json.dumps(evidence, sort_keys=True)` gives. A token that names any other value, or whose `proof_ref` doesn't match the encoding it names, is `not_reproduced`.
+
 The document records the re-run under `context.evidence.evidence.developer_fields`. The `reverification` object holds the `engine` and the `outcome`. For a reproduced result, it also holds `engine_admission`, which is what the admission rule says of the fresh result. `attested_admission` holds the admission the token signs, when it signs one.
 
 | `outcome` | What happened | Document | `constraint_id` |
