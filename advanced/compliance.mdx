@@ -242,7 +242,7 @@ ID,Timestamp,User ID,API Key ID,Verifier Version,Domain,Query,Verdict,Admission,
 42,2026-10-21T12:00:00+00:00,3,7,9.0.0,MATH,x**2 + 2*x + 1 = (x+1)**2,VERIFIED,ADMIT,Yes,"{""status"": ""VERIFIED"", ...}",184,,,,3b1f...a9c2,9d4e...07ab,Chained
 ```
 
-- `Verdict`, `Admission`, `Engine Versions`, `Proof Evidence` and `Proof Evidence Chars` are the stored values, as `GET /audit/logs` and `GET /audit/logs/{log_id}` return them. A value QWED didn't record is an empty cell.
+- `Verdict`, `Admission` and `Engine Versions` are the stored values, as `GET /audit/logs` returns them. `Proof Evidence` and `Proof Evidence Chars` are the stored values, as `GET /audit/logs/{log_id}` returns them. A value QWED didn't record is an empty cell.
 - `Domain` is the label the writing route passed and QWED stored as given: the route's verification type, or the sample label for `POST /audit/seed` rows. It doesn't record which engine ran. Natural-language requests use `NATURAL_LANGUAGE`. Rows written before that fix read `MATH`, because the domain is part of the signed entry.
 - Nothing is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so a spreadsheet doesn't run it as a formula.
 - The file holds at most the newest 1,000 rows of the period, newest first. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`. Split a long audit period into shorter `start`/`end` windows to collect every row.
