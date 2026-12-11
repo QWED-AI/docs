@@ -60,7 +60,7 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 `verify_attestation()` returns the verified claims, or raises `AttestationError`. It checks:
 
 - The signature, with an ES256 key in the JWKS, and that the verified header's `kid` names that key.
-- The issuer, and that the token has not expired (nor is used before any `nbf`).
+- The issuer, and that the token has not expired (nor is used before any `nbf`). When you pass `at`, the SDK checks these times at that moment instead of now. See [Check a stored token at the time of its record](#check-a-stored-token-at-the-time-of-its-record).
 - That its `qwed.version` names a [format](#token-formats) of a verdict's token. From v15.0.0, a token whose `qwed.version` is missing or isn't `"1.0"` or `"1.1"` raises `AttestationError`, and so does a `"1.1"` token without a well-formed `qwed.verifier_version`.
 - When you pass `min_verifier_version`, that the token was decided by that QWED version or a later one. See [Minimum verifier version](#minimum-verifier-version).
 - When you pass `audience`, that the token was issued for that organisation. See [Audience](#audience).
@@ -119,6 +119,35 @@ client.verify_attestation(result, audience="org:42")
 The claim sits under `qwed`, not in the registered JWT `aud` claim, so a released SDK (v14.0.0 or earlier) still accepts the new tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
 
 `POST /verification-context/from-diagnostic` reads the audience too. When the token names another organisation than the caller's, the route returns a `BLOCKED` document with `constraint_id` `verification_context.attested_for_another_audience`, before any engine runs. A token that names no audience is handled as before.
+
+### Check a stored token at the time of its record
+
+A token lives for `QWED_ATTESTATION_TTL_SECONDS`: 24 hours by default, 30 days at most. Without a time, every check refuses an expired token, so a token you keep with a record, such as an audit row, stops verifying long before you read the record. In releases after v15.0.1, pass the record's time to check the token as it stood then:
+
+```python
+from datetime import datetime, timezone
+
+recorded = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)  # the audit row's timestamp
+claims = client.verify_attestation(result, query="2+2=4", at=recorded)
+```
+
+`at` takes Unix seconds (an `int`, a finite `float` or a `Fraction`) or a timezone-aware `datetime`. At that time, the SDK checks that the token:
+
+- Was issued (`iat` no later than `at`).
+- Was valid (`nbf` no later than `at`, when the token has one).
+- Had not yet expired (`at` before `exp`).
+
+The leeway widens each of these bounds, as it does for the current time, so a token that expired within the leeway of `at` still verifies. A time later than now raises `AttestationError` ("the time to verify at is in the future"), whatever the leeway. The SDK checks the signature, key, issuer, format and everything the token binds exactly as it does without `at`. The Python SDK compares these times exactly, so no rounding moves a time across a bound.
+
+<Warning>
+Take the time from the record itself, such as an audit row's `timestamp`, which the audit chain covers. Never take it from the token or from whoever hands the token to you.
+</Warning>
+
+The key that signed the token must still be in the JWKS you verify against. Run the server with a configured [signing key](#signing-keys) (`QWED_SIGNING_KEY`, the same on every replica), because a generated key is replaced on every restart. Save the server's JWKS before you rotate that key.
+
+`QWEDAsyncClient.verify_attestation()`, the offline `verify_attestation()` and `verify_document_attestation()` (module function and client methods) take the same `at` argument. The other SDKs take `at` (TypeScript, Unix seconds or a `Date`), `AttestationOptions.At` (Go, a `time.Time`) and `.at(...)` on `AttestationOptions` (Rust, a `SystemTime`). On the server, `AttestationService.verify_attestation(token, at=...)` takes Unix seconds, no later than now. To check a Verification Context document at its record's time, see `validate_verification_context` in the [Python SDK](/sdks/python) and the CLI's [`qwed context validate --at`](/advanced/cli).
+
+Releases after v15.0.1 also refuse a bad leeway when you pass no time. The Python and TypeScript SDKs refuse a leeway that isn't a finite, non-negative number of seconds (a NaN leeway made every time check pass), the Go SDK refuses a negative `Leeway`, and the TypeScript SDK refuses a `now` that isn't a finite number.
 
 ### Offline, or against keys you pinned
 
@@ -199,7 +228,7 @@ The server signs with one ES256 key.
 - **Issuer.** From v15.0.0, `QWED_ISSUER_DID` sets the issuer that verdict tokens and signed Verification Context documents name in `iss`, and the first part of the `kid`. Unset or blank, it is `did:qwed:node:local`, the same on every deployment. The value must be a DID (`did:<method>:<identifier>`) of at most 200 characters, with no `#`, `?`, `/` or whitespace. Any other value stops the server at startup; the server never falls back to the default. Consumers pass the same value as the [issuer](#issuer) when they verify.
 - **Generated key.** Without either variable, the server generates a key per process and logs `attestation.ephemeral_key` at startup. Its tokens stop verifying after a restart, and on another replica.
 
-Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds to 30 days). Rotating the key stops old tokens from verifying against the server's new key. Callers that still hold the old public key, cached for up to five minutes or pinned, can verify those tokens until they expire, so rotation is not an immediate revocation. Revocation is held per process and is not shared, so a token's lifetime is what bounds its use.
+Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds to 30 days). Rotating the key stops old tokens from verifying against the server's new key. To keep checking stored tokens [at their record's time](#check-a-stored-token-at-the-time-of-its-record), save the server's JWKS before you rotate. Callers that still hold the old public key, cached for up to five minutes or pinned, can verify those tokens until they expire, so rotation is not an immediate revocation. Revocation is held per process and is not shared, so a token's lifetime is what bounds its use.
 
 `AttestationService.get_issuer_info()` reports the key's lifecycle: `key_continuity_policy` (`"ephemeral"` or `"configured"`), `key_generated_at` (`null` for a configured key), and `key_loaded_at`. QWED logs `attestation.key_generated` on every new key generation.
 
@@ -225,7 +254,8 @@ Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds
   "exp": 1761552000,
   "jti": "att_9c1d2e3f4a5b",
   "qwed": {
-    "version": "1.0",
+    "version": "1.1",
+    "verifier_version": "16.0.0",
     "result": {
       "status": "VERIFIED",
       "verified": true,
@@ -234,14 +264,45 @@ Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds
     },
     "query_hash": "sha256:3f2a…",
     "proof_hash": "sha256:9b7c…",
-    "admission": "ADMIT"
+    "proof_encoding": "canonical-json-1",
+    "admission": "ADMIT",
+    "audience": "org:3"
   }
 }
 ```
 
+This is a verdict token from a release after v15.0.1. Tokens from v15.0.0 and v15.0.1 have no `qwed.proof_encoding`. Tokens from earlier releases are format `"1.0"` and have none of `verifier_version`, `proof_encoding` or `audience`.
+
 `qwed.admission` is present only on routes that decide an admission. It is `ADMIT` or `BLOCKED`, and the server signs `ADMIT` only for a `VERIFIED` result that is verified and bound to its proof.
 
 `qwed.result.verified` is `true` only when the result is `VERIFIED`, its claim holds (`is_valid` true), and it was not reached on a model's translation of the question. Code proven unsafe, a result with no `is_valid`, and every natural-language or logic verdict are signed `verified: false` (changed in v10.0.0).
+
+### How the `proof_ref` is computed
+
+`qwed.proof_hash` is the answer's `proof_ref`: `sha256:` followed by the SHA-256 of the engine's evidence. In releases after v15.0.1, the token also signs `qwed.proof_encoding`, which names how the server wrote that evidence before hashing it:
+
+| `qwed.proof_encoding` | The `proof_ref` is SHA-256 of |
+|-----------------------|-------------------------------|
+| `"canonical-json-1"` | The evidence in the canonical encoding that [Verification Context documents](/specs/verification-context#evidence-layer-and-proof_ref) use: no whitespace, keys sorted by UTF-16 code units, non-ASCII characters kept as they are, and numbers as RFC 8785 writes them. A checker in any language can rebuild it with one canonical JSON encoder. |
+| Absent | Python's `json.dumps(evidence, sort_keys=True)`. Tokens issued before this change name no encoding. A `proof_data` string, or evidence given as a string, is hashed as given. A natural-language maths token issued before it has a `proof_ref` that is SHA-256 of `str(evidence)`, a Python dict repr. |
+
+The server uses the canonical encoding for the evidence of every engine that hashes a dict: maths, natural-language maths, logic, code, SQL, schema and UCP, image, fact, the batch aggregate and the compliance export. A `proof_ref` is not in the canonical encoding in three cases:
+
+- The evidence holds something the canonical encoding can't: a non-finite number, an integer that no IEEE-754 double holds exactly, or a lone surrogate. The server keeps the earlier `json.dumps` hash, and the verdict doesn't change.
+- The engine already holds its proof as text. The server hashes that text as it is, so the agent-state guard's `proof_ref` is still the hash of the bytes it commits.
+- `LogicVerifier` library results, which still hash their assertion list.
+
+The server refuses evidence nested too deeply to encode instead of hashing it the earlier way. The schema and UCP routes then return `BLOCKED`.
+
+The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. The TypeScript, Go and Rust SDKs don't yet rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
+
+<Warning>
+In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
+
+- A `proof_ref` commits to evidence under the encoding its token names. It isn't an identifier that stays the same across releases. To identify a verification, use its audit entry's id or the token's `jti`.
+- Records and tokens made by earlier releases aren't rewritten. A token with no `qwed.proof_encoding` is read as the earlier encoding.
+- Upgrade every server process together. A v15.0.1 server compares only in the earlier encoding, so it answers `BLOCKED` when `/verification-context/from-diagnostic` gets a token that names `canonical-json-1`.
+</Warning>
 
 ## Issuing attestations
 
@@ -283,6 +344,7 @@ This section is for code that runs QWED's engines in-process and signs its own r
 | `BLOCKED` | Crypto is available but signing failed (key error, JWT error). Hard block. | `None` | `SIGNING_FAILURE` |
 | `BLOCKED` | `verified=True` without a `proof_data` artifact or a `proof_hash`. The crypto layer refuses to sign. | `None` | `VERIFIED_WITHOUT_PROOF` |
 | `BLOCKED` | `proof_hash` is not `sha256:` followed by 64 hex characters. | `None` | `INVALID_PROOF_HASH` |
+| `BLOCKED` | `proof_encoding` is not `None` or `"canonical-json-1"`, or is given without a `proof_hash`. | `None` | `INVALID_PROOF_ENCODING` |
 | `BLOCKED` | `admission` is not `ADMIT` or `BLOCKED`, or is `ADMIT` for a result that is not `VERIFIED`, verified, and proven. | `None` | `INVALID_ADMISSION` |
 | `UNVERIFIABLE` | `cryptography` / `PyJWT` not installed. QWED did not attempt signing. | `None` | `CRYPTO_UNAVAILABLE` |
 
@@ -296,8 +358,9 @@ result = create_verification_attestation(
     verified=True,
     engine="math",
     query="2+2=4",
-    proof_hash=diagnostic.proof_ref,  # or proof_data=json.dumps(evidence, sort_keys=True)
-    admission="ADMIT",                # optional: the admission you decided
+    proof_hash=diagnostic.proof_ref,
+    proof_encoding=diagnostic.proof_encoding,  # "canonical-json-1" or None
+    admission="ADMIT",                         # optional: the admission you decided
 )
 
 if not result.is_issued:
@@ -306,6 +369,8 @@ if not result.is_issued:
 
 use(result.token)
 ```
+
+Pass `proof_encoding` with `proof_hash`. If you pass `proof_hash` without it, the token names no encoding. `/verification-context/from-diagnostic` then compares the hash with the earlier `json.dumps` `proof_ref`. A canonical `proof_ref` does not match that, so the document is `BLOCKED`.
 
 ### Issuance-side proof enforcement
 
@@ -320,7 +385,7 @@ AttestationResult(
 )
 ```
 
-A caller can't obtain a signed attestation for a claim it has no proof of. `UNVERIFIABLE` and `BLOCKED` verdicts are unaffected. Pass the diagnostic's `proof_ref` as `proof_hash`, or the JSON string your engine hashed into it as `proof_data`, so the token's `qwed.proof_hash` claim matches the result on the consuming side.
+A caller can't obtain a signed attestation for a claim it has no proof of. `UNVERIFIABLE` and `BLOCKED` verdicts are unaffected. Pass the diagnostic's `proof_ref` as `proof_hash` and its `proof_encoding` as `proof_encoding`, so the token's `qwed.proof_hash` claim matches the result on the consuming side and the token names how the server computed it. In releases after v15.0.1, a diagnostic built from a dict of evidence has a `proof_ref` in the canonical encoding, so a `proof_data` string from `json.dumps(evidence, sort_keys=True)` no longer hashes to it. The token signs a `proof_data` hash with no `qwed.proof_encoding`.
 
 ## Server-side verification
 

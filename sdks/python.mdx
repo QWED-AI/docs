@@ -289,6 +289,8 @@ The server can run only the maths, code, and SQL engines again. A `VERIFIED` ans
 
 No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
+In releases after v15.0.1, the server computes the fresh `proof_ref` the way the token says its own was ([`qwed.proof_encoding`](/advanced/attestations#how-the-proof_ref-is-computed)). A token that names `canonical-json-1` is compared with the fresh result's canonical `proof_ref`. A token that names no encoding, such as one issued by an earlier release, is compared with the `proof_ref` that `json.dumps(evidence, sort_keys=True)` gives. A token that names any other value, or whose `proof_ref` doesn't match the encoding it names, is `not_reproduced`.
+
 The document records the re-run under `context.evidence.evidence.developer_fields`. The `reverification` object holds the `engine` and the `outcome`. For a reproduced result, it also holds `engine_admission`, which is what the admission rule says of the fresh result. `attested_admission` holds the admission the token signs, when it signs one.
 
 | `outcome` | What happened | Document | `constraint_id` |
@@ -373,6 +375,12 @@ When the attestation check fails, both methods return the failure without asking
 
 `resolve_verification_context()` returns the same errors with `resolved` in place of `valid`. If the client can't fetch the server's keys, it raises `KeysUnavailableError` instead of reporting the document invalid. From v15.0.0, a client created with `jwks=` uses those keys and never fetches any, and a client whose base URL is plain `http://` to another machine raises `InsecureKeyFetchError` unless it pins the keys. See [Pinned keys](/advanced/attestations#pinned-keys). Pass `require_attestation=False` to check the schema or `proof_ref` alone, for example for a v1.0 document you built locally.
 
+In releases after v15.0.1, both methods take `at`: Unix seconds or a timezone-aware `datetime`, no later than now. The client checks the attestation at that time instead of now, then sends `at` to the server, which checks it at the same time. Use it for a document you kept with a record, after its attestation has expired. Take the time from the record, never from the document or whoever hands it to you. See [Check a stored token at the time of its record](/advanced/attestations#check-a-stored-token-at-the-time-of-its-record).
+
+```python
+result = client.validate_verification_context(document, at=1796200200)  # the audit row's timestamp
+```
+
 #### verify_document_attestation(document)
 
 Verify a document's `attestation` against the server's keys and return its claims, or raise `AttestationError`. To verify offline, or against keys you pinned, use the module function with the JWKS you hold:
@@ -385,6 +393,8 @@ try:
 except AttestationError as exc:
     print("not this server's document:", exc)
 ```
+
+`verify_document_attestation()` takes the same `at` argument, as do the client methods.
 
 The signature authenticates the document. It adds nothing to the verdict or the admission: a signed `DENY` document is still `DENY`.
 

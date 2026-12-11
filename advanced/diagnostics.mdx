@@ -319,12 +319,14 @@ class DiagnosticStatus(str, Enum):
 ### `compute_proof_ref(evidence)`
 
 ```python
-def compute_proof_ref(evidence: Dict[str, Any]) -> str:
-    """Deterministic sha256 hash of JSON-serialized evidence."""
+def compute_proof_ref(evidence: Dict[str, Any] | str) -> str:
+    """Deterministic sha256 hash of the evidence."""
     # Returns "sha256:abcdef..."
 ```
 
 Evidence must be JSON-serializable. Non-serializable values raise `ValueError` (fail-closed) — callers must pre-convert.
+
+In releases after v15.0.1, `compute_proof_ref` hashes a dict in the canonical encoding of the [Verification Context spec](/specs/verification-context#evidence-layer-and-proof_ref). When that encoding can't hold the evidence (a non-finite number, an integer that no IEEE-754 double holds exactly, or a lone surrogate), it hashes `json.dumps(evidence, sort_keys=True)`, as earlier releases did for every dict. It hashes a string as given. It raises `ValueError` for evidence nested too deeply to encode. `DiagnosticResult.verified()` records which encoding it used in `proof_encoding` (`"canonical-json-1"`, or `None` for the earlier encoding or a string), and the attestation token signs it as `qwed.proof_encoding`. `to_dict()` leaves `proof_encoding` out. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
 
 ## Constraints
 
