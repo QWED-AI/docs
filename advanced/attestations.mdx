@@ -289,10 +289,14 @@ The server uses the canonical encoding for the evidence of every engine that has
 
 The server refuses evidence nested too deeply to encode instead of hashing it the earlier way. The schema and UCP routes then return `BLOCKED`.
 
-A verifier that doesn't know `qwed.proof_encoding` ignores it, and `qwed.proof_hash` is still the answer's `proof_ref`. The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
+The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. The TypeScript, Go and Rust SDKs don't yet rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
 
 <Warning>
 In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
+
+- A `proof_ref` commits to evidence under the encoding its token names. It isn't an identifier that stays the same across releases. To identify a verification, use its audit entry's id or the token's `jti`.
+- Records and tokens made by earlier releases aren't rewritten. A token with no `qwed.proof_encoding` is read as the earlier encoding.
+- Upgrade every server process together. A v15.0.1 server compares only in the earlier encoding, so it answers `BLOCKED` when `/verification-context/from-diagnostic` gets a token that names `canonical-json-1`.
 </Warning>
 
 ## Issuing attestations
