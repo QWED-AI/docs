@@ -19,10 +19,10 @@ Jump to: [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-n
 
 - **`API_KEY_SECRET` is optional and ignored.** The server, `qwed init` and `qwed doctor` load their settings without it. `QWED_API_KEY_LOOKUP_SECRET` keys API-key and agent-token digests, `QWED_JWT_SECRET_KEY` signs session tokens, and `QWED_AUDIT_SECRET_KEY` signs the audit chain. Each stays required where QWED uses it.
 - **Existing configurations keep working.** QWED ignores `API_KEY_SECRET` in an existing `.env` file, Compose file or Kubernetes Secret.
-- **Templates no longer list it.** `deploy/.env.example`, `deploy/docker-compose.yml`, `deploy/kubernetes/secret.yaml.example`, the root `.env.example` and the README no longer name `API_KEY_SECRET`. Compose no longer refuses to start while it is empty.
+- **Templates no longer list it.** `deploy/.env.example`, `deploy/docker-compose.yml`, `deploy/kubernetes/secret.yaml.example`, the root `.env.example`, `.config/.env.example` and the README no longer name `API_KEY_SECRET`. Compose no longer refuses to start while it is empty.
 
 <Warning>
-**Released images still need it.** Before: from v5.1.2 to v15.0.1, the server and every command that loads its settings raised an error at import when `API_KEY_SECRET` was unset or empty. Images of those releases, including the `11.0.0` tag the Kubernetes Deployment pins in these docs, still refuse to start without it. Keep setting `API_KEY_SECRET` while you run one of them, and add it to your copy of the Kubernetes Secret template.
+**Released images still need it.** Before: from v5.1.0 to v15.0.1, the server and every command that loads its settings raised an error at import when `API_KEY_SECRET` was unset or empty. Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag these docs use, still refuse to start without it, and so does the Compose file of those releases. Keep setting `API_KEY_SECRET` while you run one of them, and add it to your copy of the Kubernetes Secret template.
 </Warning>
 
 See [Required secrets](/advanced/security-hardening#required-secrets) and the [environment variables reference](/advanced/deployment#environment-variables-reference).
