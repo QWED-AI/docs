@@ -5,7 +5,21 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED Verification — SQL admits BigQuery IEEE_DIVIDE
+
+**v15.0.1** · [GitHub PR #761](https://github.com/QWED-AI/qwed-verification/pull/761)
+
+> sqlglot 30.39.0 parses BigQuery's `IEEE_DIVIDE` into a function kind of its own. `SQLVerifier` and `SQLGuard` refuse a function kind they have not classified, so they refused any query that called `IEEE_DIVIDE` where sqlglot 30.39.0 was installed. Older sqlglot reads it as a call by name, which they also refused. The server's pinned requirements use sqlglot 30.35.0, but `pip install qwed` installs the newest release.
+
+### What changed
+
+- **`IEEE_DIVIDE` is admitted in BigQuery.** `IEEE_DIVIDE(x, y)` divides `x` by `y` and gives an infinity or NaN where `SAFE_DIVIDE` gives NULL, so it computes only from its arguments. `/verify/sql` and `SQLGuard` now admit it when the dialect is BigQuery, on sqlglot 30.39.0 and on older releases. Before, they refused it on every sqlglot version.
+- **Argument count.** On sqlglot 30.39.0, QWED refuses a call with other than two arguments. Older sqlglot reads the call by name, so QWED admits it in BigQuery whatever its arguments, as for `ST_GEOGPOINT`, and BigQuery refuses the call.
+- **`IEEE_DIVIDE` stays refused in every other dialect.** BigQuery is the only dialect where it is built in. Elsewhere, a bare call runs whatever routine the database holds under that name, so `/verify/sql` and `SQLGuard` refuse it.
 
 ---
 
