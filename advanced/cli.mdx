@@ -578,16 +578,16 @@ Work with [Verification Context](/specs/verification-context) documents from the
 |--------|-------------|
 | `--server URL` | Fetch the keys from the server's `/.well-known/jwks.json` |
 | `--jwks-file PATH` | Read the keys from a JWKS file, to verify offline or against keys you pinned |
-| `--issuer DID` | In releases after v14.0.0. The issuer the attestation must name: the server's `QWED_ISSUER_DID` where it sets one. Default: `did:qwed:node:local` |
+| `--issuer DID` | From v15.0.0. The issuer the attestation must name: the server's `QWED_ISSUER_DID` where it sets one. Default: `did:qwed:node:local` |
 | `--no-require-attestation` | Skip the attestation check. Use it for a v1.0 document, such as one `qwed context from-diagnostic` builds locally |
 
-Pass `--server` or `--jwks-file`, not both. In releases after v14.0.0, `--server` refuses plain `http://` to a host other than `localhost` or a loopback address. Use `https://` or `--jwks-file` instead. The attestation errors are:
+Pass `--server` or `--jwks-file`, not both. From v15.0.0, `--server` refuses plain `http://` to a host other than `localhost` or a loopback address. Use `https://` or `--jwks-file` instead. The attestation errors are:
 
 | `error` | Cause |
 |---------|-------|
 | `attestation_required` | The document carries no `attestation` |
 | `attestation_keys_required` | The document is signed, but you passed neither `--server` nor `--jwks-file` |
-| `attestation_keys_insecure` | In releases after v14.0.0. `--server` is plain `http://` to another machine, so the keys were not fetched |
+| `attestation_keys_insecure` | From v15.0.0. `--server` is plain `http://` to another machine, so the keys were not fetched |
 | `attestation_keys_unavailable` | The JWKS file could not be read, or the server's keys could not be fetched |
 | `attestation_invalid` | The attestation does not verify with those keys, or does not sign this document |
 
@@ -649,6 +649,81 @@ qwed context from-diagnostic \
 | `--attestation-token` | No | Signed attestation. Required to keep a `VERIFIED` status |
 
 A malformed diagnostic file produces a `BLOCKED` document rather than a crash. A `VERIFIED` diagnostic without a valid attestation token fails closed to `BLOCKED` (fail-closed).
+
+### `qwed audit` - audit trail checkpoints
+
+In releases after v15.0.1. Save a signed [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) and later check that the trail still holds it. Removing the newest audit entries leaves a chain that still verifies; only a checkpoint you kept shows they are gone. Both commands print JSON and exit with code 1 on any failure.
+
+#### `qwed audit checkpoint`
+
+Get a checkpoint from `GET /audit/checkpoint` and save it to a new file. Keep the file outside the server's database.
+
+```bash
+QWED_ACCESS_TOKEN=$TOKEN qwed audit checkpoint \
+  --server https://qwed.example.com \
+  --output checkpoint-2026-12-11.json
+```
+
+| Option | Required | Description |
+|--------|----------|-------------|
+| `--server` | Yes | QWED server URL |
+| `--token` | Yes | An `admin` or `owner` access token. Defaults to the `QWED_ACCESS_TOKEN` environment variable |
+| `--output` | Yes | File to write the checkpoint to. It must not exist, so the command never overwrites a kept checkpoint |
+
+The command sends the token only over `https://`, or over plain `http://` to `localhost` or a loopback address. On success it prints the file name and what the checkpoint signs:
+
+```json
+{
+  "saved": "checkpoint-2026-12-11.json",
+  "head": {"id": "1042", "entry_hash": "3b1f9c...a9c2"},
+  "entries": 1042,
+  "issued_at": 1797000000
+}
+```
+
+On failure it prints `{"saved": null, "error": "..."}`:
+
+| `error` | Cause |
+|---------|-------|
+| `server_not_https` | `--server` is plain `http://` to another machine, or not a usable URL, so the token was not sent |
+| `server_unavailable` | The request to the server failed |
+| `not_authorized` | The server returned `401` or `403` |
+| `audit_trail_does_not_verify` | The server refused: a chained entry fails verification |
+| `no_chained_entries` | The server refused: the organization has no chained entry |
+| `checkpoint_refused` | The server returned `409` with another reason |
+| `no_checkpoint_returned` | The response held no checkpoint |
+| `output_exists` | The `--output` file already exists |
+| `output_unwritable` | The `--output` file could not be written |
+
+#### `qwed audit check-checkpoint`
+
+Check a saved checkpoint offline against a CSV export of the trail from [`GET /audit/export`](/api/authentication#get-%2Faudit%2Fexport).
+
+```bash
+qwed audit check-checkpoint checkpoint-2026-12-11.json \
+  --export audit.csv \
+  --jwks-file qwed-jwks.json
+```
+
+| Option | Required | Description |
+|--------|----------|-------------|
+| `CHECKPOINT_FILE` | Yes | The JSON that `qwed audit checkpoint` or `GET /audit/checkpoint` saved, checked at its `issued_at` so an expired checkpoint still checks. A file holding the bare token is checked now |
+| `--export` | Yes | CSV export covering every entry up to the checkpoint's head. One export holds at most 1,000 rows, so join exports of shorter periods for a longer trail |
+| `--jwks-file PATH` | One of the two | JWKS file whose keys verify the checkpoint |
+| `--server URL` | One of the two | Fetch the keys from the server's `/.well-known/jwks.json`. Plain `http://` is accepted only to `localhost` or a loopback address |
+| `--issuer DID` | No | The issuer the checkpoint must name. Default: `did:qwed:node:local` |
+
+The command prints `{"holds": true, "reason": null}` and exits with code 0 when the export still has the head entry with the same hash and exactly the checkpoint's number of `Chained` rows up to it. Otherwise it prints `{"holds": false, "reason": "..."}` and exits with code 1:
+
+| `reason` | Cause |
+|----------|-------|
+| `checkpoint_unreadable` | The checkpoint file could not be read, or holds no token |
+| `keys_unavailable` | The JWKS file could not be read, or the server's keys could not be fetched |
+| `checkpoint_invalid` | The checkpoint does not verify with those keys, or isn't a checkpoint |
+| `export_unreadable` | The export could not be read as CSV |
+| `checkpoint_export_inconsistent` | The export has the same entry ID twice with a different hash or chain status |
+| `checkpoint_head_missing_or_changed` | The head entry is missing from the export, or its hash changed |
+| `checkpoint_entries_changed` | The number of `Chained` rows up to the head differs from the checkpoint |
 
 ---
 
