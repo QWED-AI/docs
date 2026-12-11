@@ -145,7 +145,7 @@ To export the whole trail as evidence, page through `GET /audit/logs` with the `
 Upgrade every QWED process together, and don't roll back to a release older than v8.0.0 after v8.0.0 has written an audit row. Older releases hash rows without these fields, so they can't verify the new rows. When such a row is an organization's chain head, an older release refuses every further append for that organization and its verify routes return `500` (fail closed).
 </Warning>
 
-Verify the cryptographic integrity of your audit logs. Verification detects edited entries, reordered entries, and removals that break a link between the entries that remain. It does not prove the trail is complete: deleting the newest entries leaves a valid chain, so detecting that needs a separately stored checkpoint of the latest hash.
+Verify the cryptographic integrity of your audit logs. Verification detects edited entries, reordered entries, and removals that break a link between the entries that remain. It does not prove the trail is complete: deleting the newest entries leaves a valid chain, so detecting that needs a separately stored checkpoint of the latest hash. In releases after v15.0.1, QWED signs such checkpoints. See [Checkpoints of the audit trail](#checkpoints-of-the-audit-trail).
 
 Per-entry verification covers three checks:
 
@@ -347,7 +347,55 @@ Regularly run the verification process (see "Audit trail verification" above) to
 - A `previous_hash` that does not match the prior entry's hash.
 - An entry whose recomputed hash or HMAC signature does not match the stored value.
 
-Verification does not detect removal of the newest entries. Deleting entries from the end of the trail leaves a valid chain. To detect truncation, store the latest entry hash outside the database and compare it on each verification run.
+Verification does not detect removal of the newest entries. Deleting entries from the end of the trail leaves a valid chain. To detect truncation, keep a [checkpoint](#checkpoints-of-the-audit-trail) of the chain head outside the database and check the trail against it on each verification run.
+
+### Checkpoints of the audit trail
+
+In releases after v15.0.1, QWED signs checkpoints of an organization's audit chain head. A checkpoint names the newest chained entry (its ID and entry hash) and how many chained entries the trail had up to it. It holds while the trail still has that entry, unchanged, and exactly that many chained entries up to it. Keep each checkpoint outside the server's database, for example in a file you hold or another store.
+
+**Get a checkpoint.** `GET /audit/checkpoint` requires the `admin` or `owner` role. QWED verifies the organization's trail first, then signs the checkpoint with the attestation signing key as an ES256 token of type `qwed-checkpoint+jwt` (`qwed.version` `"1.0"`). The token lasts as long as a verdict's token.
+
+```json
+{
+  "checkpoint": "eyJhbGciOiJFUzI1NiIsInR5cCI6InF3ZWQtY2hlY2twb2ludCtqd3QifQ...",
+  "audience": "org:3",
+  "head": {"id": "1042", "entry_hash": "3b1f9c...a9c2"},
+  "entries": 1042,
+  "issued_at": 1797000000
+}
+```
+
+`head`, `entries` and `issued_at` repeat what the token signs, so you can read them without decoding it. Rows that predate the hash chain aren't counted and don't stop QWED issuing a checkpoint. QWED refuses with `409 Conflict` and one of these `detail` values:
+
+| `detail` | Cause |
+|----------|-------|
+| `audit_trail_does_not_verify` | A chained entry fails verification, or QWED can't read a row back |
+| `no_chained_entries` | The organization has no chained entry |
+
+**Check a checkpoint.** `POST /audit/checkpoint/check` also requires `admin` or `owner`. Send the token as `checkpoint`. To check a kept checkpoint after it has expired, also send its `issued_at` as `at` (a number):
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -X POST https://qwed.example.com/audit/checkpoint/check \
+  -d "$(jq '{checkpoint, at: .issued_at}' checkpoint-2026-12-11.json)"
+```
+
+The response has `holds`, `reason` and `trail_verifies`. `holds` is `true` when the token verifies with this server's key (at `at` when you send it), names this organization, the head entry still exists for the organization with the same hash, and the trail has exactly `entries` chained entries up to the head's ID. Otherwise `reason` names the first check that failed:
+
+| `reason` | Cause |
+|----------|-------|
+| `checkpoint_invalid` | The token doesn't verify with this server's key, or isn't a checkpoint |
+| `checkpoint_of_another_organisation` | The checkpoint names another organization |
+| `checkpoint_head_missing_or_changed` | The head entry is gone, or its hash changed |
+| `checkpoint_entries_changed` | The number of chained entries up to the head changed |
+
+`trail_verifies` says whether every chained entry verifies now. It is `null` when the token is invalid or names another organization.
+
+<Note>
+Checking a kept checkpoint at its `issued_at` needs the same signing key that signed it, as for any stored token. Configure the key with `QWED_SIGNING_KEY` or `QWED_SIGNING_KEY_FILE` so it survives restarts. See [Signing keys](/advanced/attestations#signing-keys).
+</Note>
+
+**Check offline.** [`qwed audit check-checkpoint`](/advanced/cli#qwed-audit-audit-trail-checkpoints) and the Python SDK's [`verify_checkpoint` and `checkpoint_holds`](/sdks/python#audit-checkpoints) check a checkpoint against a CSV export of the trail and keys you hold. The export must cover every row up to the head. One export holds at most 1,000 rows, so join exports of shorter periods for a longer trail, or use `POST /audit/checkpoint/check`.
 
 ### Sample data
 `POST /audit/seed` writes 10 sample rows, marked `{"sample": true}`, through the signed chain for development. It returns `404` and writes nothing unless the server runs with `QWED_ENABLE_AUDIT_SEED=1`. Leave it unset in production so sample rows never mix with a real trail.

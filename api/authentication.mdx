@@ -355,6 +355,8 @@ The `/auth/api-keys`, `/auth/users`, and `/audit` routes authorize by the signed
 | `GET /audit/logs/{log_id}` | Yes | Yes | Yes | Yes |
 | `GET /audit/export` | No | No | Yes | Yes |
 | `POST /audit/seed` | No | No | Yes | Yes |
+| `GET /audit/checkpoint` | No | No | Yes | Yes |
+| `POST /audit/checkpoint/check` | No | No | Yes | Yes |
 
 Before QWED checks the role, it checks the user and organization. QWED returns `403 Forbidden` when:
 
@@ -434,7 +436,7 @@ curl --fail-with-body -X DELETE http://localhost:8000/auth/api-keys/12 \
 
 ## Audit endpoints
 
-These endpoints require JWT authentication (Bearer token) and return data scoped to the authenticated user's organization. Every role can read the log. Exporting it and seeding samples need `admin` or `owner`. See [Roles on API-key and audit routes](#roles-on-api-key-and-audit-routes).
+These endpoints require JWT authentication (Bearer token) and return data scoped to the authenticated user's organization. Every role can read the log. Exporting it, seeding samples, and getting or checking checkpoints need `admin` or `owner`. See [Roles on API-key and audit routes](#roles-on-api-key-and-audit-routes).
 
 ### GET /audit/logs
 
@@ -550,4 +552,19 @@ Rows are newest first, ordered by timestamp and then by ID. The export holds at 
 <Note>
 Before this change, `GET /audit/export` wrote `is_verified` as `verified` or `blocked` under a `Status` column, with no admission or caller. Update any client that reads the old columns by name or position.
 </Note>
+
+### GET /audit/checkpoint
+
+In releases after v15.0.1. Get a signed checkpoint of your organization's audit chain head: the newest chained entry and the number of chained entries up to it. Requires the `admin` or `owner` role. QWED verifies the trail first and returns `409 Conflict` with `detail` `audit_trail_does_not_verify` or `no_chained_entries` when it can't issue one. The response has `checkpoint` (the token), `audience`, `head` (`id` as a string and `entry_hash`), `entries`, and `issued_at`. Keep it outside the server's database. See [Checkpoints of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail).
+
+### POST /audit/checkpoint/check
+
+In releases after v15.0.1. Check whether your organization's trail still holds a checkpoint. Requires the `admin` or `owner` role.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `checkpoint` | string | Yes | The token from `GET /audit/checkpoint` |
+| `at` | number | No | The checkpoint's `issued_at`, to check a kept checkpoint after it has expired |
+
+The response has `holds`, `reason` (`null` when it holds, otherwise `checkpoint_invalid`, `checkpoint_of_another_organisation`, `checkpoint_head_missing_or_changed`, or `checkpoint_entries_changed`), and `trail_verifies`, whether every chained entry verifies now. See [Checkpoints of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail).
 
