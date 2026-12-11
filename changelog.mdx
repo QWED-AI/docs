@@ -5,7 +5,7 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
 
 ---
 
@@ -50,6 +50,26 @@ See [Check a stored token at the time of its record](/advanced/attestations#chec
 </Warning>
 
 See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed) and [`compute_proof_ref`](/advanced/diagnostics#compute_proof_ref-evidence).
+
+---
+
+## QWED Verification — SQL refuses queries past two size bounds
+
+**v15.0.1** · [GHSA-9973-rqj8-466h](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-9973-rqj8-466h) · [GitHub PR #760](https://github.com/QWED-AI/qwed-verification/pull/760)
+
+> One authenticated `/verify/sql` request could hold the server for minutes or hours. `SQLVerifier` took more than linear time in the size of the query in several places, and `/verify/sql` runs it on the server's event loop, so one such request stopped every route. `/verify/batch`, `/verify/code` with SQL, `/verification-context/from-diagnostic` and `SQLGuard` each held a thread. The advisory lists versions 7.2.3 to 15.0.0 as affected.
+
+### Security fix
+
+- **A bound on the work for one query** ([GHSA-9973-rqj8-466h](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-9973-rqj8-466h), medium). `SQLVerifier` refuses a query longer than 20,000 characters, counted on the query as sent before executable comments are expanded, or whose parsed syntax tree has more than 5,000 nodes. Such a query is `BLOCKED` with `sql_verifier.query_too_large`. A query past the character bound is not read. A query past the node bound is parsed but not analysed. `SQLGuard` has the character bound only: it refuses a query longer than 20,000 characters with `QUERY_TOO_LARGE`.
+- **Linear-time scans.** `SQLVerifier` finds MySQL executable comments (`/*!`, `/*!NNNNN`, `/*M!`) with a scan that stops at the first opener with no `*/` after it. It works out each `SELECT`'s tables once for the `*` check, and looks up a CTE in scope only for a table name some CTE has. What the engine finds in a query is unchanged.
+- **Verdicts and proofs.** The bounds decide only whether the engine analyses a query. A query under both bounds gets the same verdict and `proof_ref` as in v15.0.0.
+
+<Warning>
+**SQL queries past the size bounds.** Before: `SQLVerifier` and `SQLGuard` analysed a query of any length. After: a query longer than 20,000 characters, or whose syntax tree has more than 5,000 nodes, is `BLOCKED` with `sql_verifier.query_too_large` and not admitted (`QUERY_TOO_LARGE` in `SQLGuard`). Split such queries. When you run the classes yourself, `SQLVerifier(max_query_chars=..., max_ast_nodes=...)` and `SQLGuard(max_query_chars=...)` change the bounds. A larger bound lets the engine spend more time on each query that large. The server has no setting for them.
+</Warning>
+
+See [Query size bounds](/engines/sql#query-size-bounds).
 
 ---
 

@@ -691,11 +691,16 @@ Validates SQL syntax using `sqlglot` and enforces read-only mutation policies. `
 - Destructive statements, `SELECT ... INTO`, and any non-read-only statement when mutation is not explicitly allowed (`DATA_MUTATION_BLOCKED`)
 - Calls to dangerous file, extension, network, and command functions, such as `load_extension()`, `pg_read_file()`, and `xp_cmdshell()` (`DANGEROUS_FUNCTION_BLOCKED`)
 - Invalid SQL syntax
+- From v15.0.1, a query longer than `max_query_chars` characters, which `SQLGuard` does not read (`QUERY_TOO_LARGE`)
 
 `SQLGuard` expands MySQL and MariaDB executable comments (`/*! ... */`) before it checks the query. With `allow_mutation=False` (the default), a pass means one read-only statement with no blocked function. It is a pre-filter, and the server's `SQLVerifier` decides admission. [`QWEDClient.verify_sql`](/sdks/python#verify_sql-query-schema_ddl-dialect) always calls the server.
 
 <ParamField path="allow_mutation" type="bool" default="false">
   When `false` (default), only `SELECT` and other read-only queries are permitted. Set to `true` only in trusted contexts.
+</ParamField>
+
+<ParamField path="max_query_chars" type="int" default="20000">
+  From v15.0.1. `SQLGuard` refuses a query longer than this many characters, counted on the query as sent, with `QUERY_TOO_LARGE` and does not read it. The server's `SQLVerifier` uses the same default. See [Query size bounds](/engines/sql#query-size-bounds).
 </ParamField>
 
 ---
