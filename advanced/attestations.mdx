@@ -60,7 +60,7 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 `verify_attestation()` returns the verified claims, or raises `AttestationError`. It checks:
 
 - The signature, with an ES256 key in the JWKS, and that the verified header's `kid` names that key.
-- The issuer, and that the token has not expired (nor is used before any `nbf`).
+- The issuer, and that the token has not expired (nor is used before any `nbf`). When you pass `at`, the SDK checks these times at that moment instead of now. See [Check a stored token at the time of its record](#check-a-stored-token-at-the-time-of-its-record).
 - That its `qwed.version` names a [format](#token-formats) of a verdict's token. In releases after v14.0.0, a token whose `qwed.version` is missing or isn't `"1.0"` or `"1.1"` raises `AttestationError`, and so does a `"1.1"` token without a well-formed `qwed.verifier_version`.
 - When you pass `min_verifier_version`, that the token was decided by that QWED version or a later one. See [Minimum verifier version](#minimum-verifier-version).
 - When you pass `audience`, that the token was issued for that organisation. See [Audience](#audience).
@@ -119,6 +119,35 @@ client.verify_attestation(result, audience="org:42")
 The claim sits under `qwed`, not in the registered JWT `aud` claim, so a released SDK (v14.0.0 or earlier) still accepts the new tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
 
 `POST /verification-context/from-diagnostic` reads the audience too. When the token names another organisation than the caller's, the route returns a `BLOCKED` document with `constraint_id` `verification_context.attested_for_another_audience`, before any engine runs. A token that names no audience is handled as before.
+
+### Check a stored token at the time of its record
+
+A token lives for `QWED_ATTESTATION_TTL_SECONDS`: 24 hours by default, 30 days at most. Without a time, every check refuses an expired token, so a token you keep with a record, such as an audit row, stops verifying long before you read the record. In releases after v15.0.1, pass the record's time to check the token as it stood then:
+
+```python
+from datetime import datetime, timezone
+
+recorded = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)  # the audit row's timestamp
+claims = client.verify_attestation(result, query="2+2=4", at=recorded)
+```
+
+`at` takes Unix seconds (an `int`, a finite `float` or a `Fraction`) or a timezone-aware `datetime`. At that time, the SDK checks that the token:
+
+- Was issued (`iat` no later than `at`).
+- Was valid (`nbf` no later than `at`, when the token has one).
+- Had not yet expired (`at` before `exp`).
+
+The leeway widens each of these bounds, as it does for the current time, so a token that expired within the leeway of `at` still verifies. A time later than now raises `AttestationError` ("the time to verify at is in the future"), whatever the leeway. The SDK checks the signature, key, issuer, format and everything the token binds exactly as it does without `at`. The Python SDK compares these times exactly, so no rounding moves a time across a bound.
+
+<Warning>
+Take the time from the record itself, such as an audit row's `timestamp`, which the audit chain covers. Never take it from the token or from whoever hands the token to you.
+</Warning>
+
+The key that signed the token must still be in the JWKS you verify against. Run the server with a configured [signing key](#signing-keys) (`QWED_SIGNING_KEY`, the same on every replica), because a generated key is replaced on every restart. Save the server's JWKS before you rotate that key.
+
+`QWEDAsyncClient.verify_attestation()`, the offline `verify_attestation()` and `verify_document_attestation()` (module function and client methods) take the same `at` argument. The other SDKs take `at` (TypeScript, Unix seconds or a `Date`), `AttestationOptions.At` (Go, a `time.Time`) and `.at(...)` on `AttestationOptions` (Rust, a `SystemTime`). On the server, `AttestationService.verify_attestation(token, at=...)` takes Unix seconds, no later than now. To check a Verification Context document at its record's time, see `validate_verification_context` in the [Python SDK](/sdks/python) and the CLI's [`qwed context validate --at`](/advanced/cli).
+
+Releases after v15.0.1 also refuse a bad leeway when you pass no time. The Python and TypeScript SDKs refuse a leeway that isn't a finite, non-negative number of seconds (a NaN leeway made every time check pass), the Go SDK refuses a negative `Leeway`, and the TypeScript SDK refuses a `now` that isn't a finite number.
 
 ### Offline, or against keys you pinned
 
@@ -199,7 +228,7 @@ The server signs with one ES256 key.
 - **Issuer.** In releases after v14.0.0, `QWED_ISSUER_DID` sets the issuer that verdict tokens and signed Verification Context documents name in `iss`, and the first part of the `kid`. Unset or blank, it is `did:qwed:node:local`, the same on every deployment. The value must be a DID (`did:<method>:<identifier>`) of at most 200 characters, with no `#`, `?`, `/` or whitespace. Any other value stops the server at startup; the server never falls back to the default. Consumers pass the same value as the [issuer](#issuer) when they verify.
 - **Generated key.** Without either variable, the server generates a key per process and logs `attestation.ephemeral_key` at startup. Its tokens stop verifying after a restart, and on another replica.
 
-Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds to 30 days). Rotating the key stops old tokens from verifying against the server's new key. Callers that still hold the old public key, cached for up to five minutes or pinned, can verify those tokens until they expire, so rotation is not an immediate revocation. Revocation is held per process and is not shared, so a token's lifetime is what bounds its use.
+Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds to 30 days). Rotating the key stops old tokens from verifying against the server's new key. To keep checking stored tokens [at their record's time](#check-a-stored-token-at-the-time-of-its-record), save the server's JWKS before you rotate. Callers that still hold the old public key, cached for up to five minutes or pinned, can verify those tokens until they expire, so rotation is not an immediate revocation. Revocation is held per process and is not shared, so a token's lifetime is what bounds its use.
 
 `AttestationService.get_issuer_info()` reports the key's lifecycle: `key_continuity_policy` (`"ephemeral"` or `"configured"`), `key_generated_at` (`null` for a configured key), and `key_loaded_at`. QWED logs `attestation.key_generated` on every new key generation.
 
