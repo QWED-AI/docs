@@ -31,6 +31,7 @@ Verification is static AST analysis (SQLGlot). The engine never connects to a da
 | Malicious query | `VERIFIED` (as-malicious) | `is_valid: false`, `malicious_classification: true` | Present |
 | Table outside `schema_ddl` | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.schema_violation"` | `null` |
 | Function or operator not known to stay inside the database | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.unknown_function"` | `null` |
+| Query past a size bound (from v15.0.1) | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.query_too_large"` | `null` |
 | Complexity limit exceeded | `BLOCKED` | `constraint_id: "sql_verifier.complexity_limit_exceeded"` | `null` |
 | DDL schema parse failure | `BLOCKED` | `constraint_id: "sql_verifier.schema_parse_error"` | `null` |
 | Query parse error | `BLOCKED` | `constraint_id: "sql_verifier.parse_error"` | `null` |
@@ -187,6 +188,27 @@ A query that does not parse also counts every `;`. The engine applies these chec
 <Note>
 Before v9.0.0, any `;` before the last character marked the query as `stacked_queries`, so a `;` in a string or a trailing comment was refused.
 </Note>
+
+## Query size bounds
+
+From v15.0.1, the SQL engine refuses a query past either of two size bounds and does not analyse it:
+
+- **Characters.** A query longer than 20,000 characters, counted on the query as sent, before the engine expands [executable comments](#mysql-and-mariadb-executable-comments). The engine checks this first, before any other check.
+- **Syntax tree nodes.** A query whose parsed syntax tree has more than 5,000 nodes. The engine counts the tree after it expands executable comments and parses the query, and before it analyses the query. A query that fails to parse is still `BLOCKED` with `sql_verifier.parse_error`.
+
+A query past either bound is `BLOCKED` with `constraint_id: "sql_verifier.query_too_large"`, `is_valid: false` and no `proof_ref`, and `/verify/sql` does not admit it. The `issues` entry has `type: "query_too_large"`. The engine checks the character bound before it reads the query, and the node bound after it parses it. The bounds decide only whether the engine analyses a query. They are not part of a verdict's proof, so a query under both bounds gets the same verdict and `proof_ref` as in v15.0.0.
+
+The server uses the default bounds wherever it runs the SQL engine (`/verify/sql`, SQL items in `/verify/batch`, SQL sent to `/verify/code`, and `/verification-context/from-diagnostic`), and has no setting to change them. `SQLGuard` has the character bound only. When you run `SQLVerifier` yourself, pass other bounds to its constructor:
+
+```python
+from qwed_new.core.sql_verifier import SQLVerifier
+
+verifier = SQLVerifier(max_query_chars=40_000, max_ast_nodes=10_000)
+```
+
+A larger bound lets the engine spend more time on each query that large. [`SQLGuard`](/sdks/guards#sqlguard) applies the character bound only.
+
+See [GHSA-9973-rqj8-466h](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-9973-rqj8-466h).
 
 ## Subqueries and complexity limits
 
