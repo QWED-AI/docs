@@ -294,7 +294,7 @@ The server uses the canonical encoding for the evidence of every engine that has
 
 The server refuses evidence nested too deeply to encode instead of hashing it the earlier way. The schema and UCP routes then return `BLOCKED`.
 
-The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. The TypeScript, Go and Rust SDKs don't yet rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
+The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. In releases after v16.0.0, the TypeScript SDK rebuilds a canonical `proof_ref` from evidence (see [Rebuild a `proof_ref` in TypeScript](#rebuild-a-proof_ref-in-typescript)). The Go and Rust SDKs don't yet ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
 
 <Warning>
 In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
@@ -303,6 +303,60 @@ In releases after v15.0.1, the same request gives a different `proof_ref` than e
 - Records and tokens made by earlier releases aren't rewritten. A token with no `qwed.proof_encoding` is read as the earlier encoding.
 - Upgrade every server process together. A v15.0.1 server compares only in the earlier encoding, so it answers `BLOCKED` when `/verification-context/from-diagnostic` gets a token that names `canonical-json-1`.
 </Warning>
+
+### Rebuild a `proof_ref` in TypeScript
+
+In releases after v16.0.0, the TypeScript SDK exports the canonical encoding, so you can rebuild a `proof_ref` from evidence instead of trusting the one the token signs. It rebuilds only a `proof_ref` whose token names `canonical-json-1`. A token without `qwed.proof_encoding` has a `proof_ref` in the earlier, Python-specific encoding, and these functions don't rebuild it.
+
+| Export | Description |
+|--------|-------------|
+| `canonicalJson(value)` | Encodes a JavaScript value in the canonical encoding and returns the text |
+| `canonicalJsonOfText(text)` | Reads JSON text as the server does and returns its canonical encoding |
+| `computeProofRef(value)` | Resolves to `sha256:<hex>` of `canonicalJson(value)` |
+| `proofRefOfJsonText(text)` | Resolves to `sha256:<hex>` of `canonicalJsonOfText(text)` |
+| `PROOF_ENCODING` | `"canonical-json-1"`, the `qwed.proof_encoding` value of this encoding |
+| `CanonicalJsonError` | Thrown for anything the encoding can't hold. Its `reason` says why |
+
+```typescript
+import { proofRefOfJsonText, statementHash, PROOF_ENCODING, CanonicalJsonError } from '@qwed-ai/sdk';
+
+const claims = await client.verifyAttestation(result, '2 + 2 = 4');
+
+if (claims.qwed.proof_encoding === PROOF_ENCODING) {
+  try {
+    // An audit row's proof_evidence is already canonical text: hash it as it is.
+    const fromRow = await statementHash(row.proof_evidence);
+    // Evidence you hold as ordinary JSON text: encode it, then hash it.
+    const fromJson = await proofRefOfJsonText(evidenceJson);
+    if (fromRow !== claims.qwed.proof_hash || fromJson !== claims.qwed.proof_hash) {
+      throw new Error('the evidence is not what the token signed');
+    }
+  } catch (err) {
+    if (err instanceof CanonicalJsonError) {
+      // The evidence has no canonical encoding. Fail closed.
+      console.error(err.reason, err.message);
+    }
+    throw err;
+  }
+}
+```
+
+`statementHash(text)` returns `sha256:<hex>` of the text's UTF-8 bytes and nothing more.
+
+- **Read JSON text with `canonicalJsonOfText`, not `JSON.parse`.** `JSON.parse` keeps the last value of a key named twice and reads `9007199254740993` as `9007199254740992`, so you would hash text that says something else. A number written without a fraction or exponent is an integer and must be exact. A number with either is rounded to the nearest double.
+- **Hash stored canonical text as it is.** Don't read an audit row's `proof_evidence` back through `canonicalJsonOfText`. The canonical encoding of 2^64 is `18446744073709552000`, which, read back, is an integer no double holds exactly, so the SDK refuses it.
+- **Refusals.** `CanonicalJsonError` never falls back to another encoding. Its `reason` is one of:
+
+| `reason` | Refused input |
+|----------|---------------|
+| `not_json` | Text that isn't JSON, or a `text` argument that isn't a string |
+| `non_finite` | A number that isn't finite, including a literal beyond any double |
+| `inexact_integer` | An integer no IEEE-754 double holds exactly |
+| `lone_surrogate` | A lone UTF-16 surrogate |
+| `duplicate_key` | A key named twice in one object of JSON text |
+| `unsupported_value` | A value JSON has no form for (such as `undefined`, a `Date` or a `Map`), an array with a hole, a value that contains itself, or a value nested too deeply |
+
+The SDK keeps keys such as `__proto__` as ordinary keys, sorts keys by UTF-16 code units, and applies no Unicode normalization. qwed-verification checks the server and the TypeScript SDK against one shared file of test vectors for this encoding, written by hand from the Verification Context spec and RFC 8785. The Go and Rust SDKs don't use it yet.
 
 ## Issuing attestations
 
