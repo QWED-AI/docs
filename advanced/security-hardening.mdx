@@ -47,9 +47,11 @@ envconsul -prefix qwed/prod/ qwed-api
 ### Critical secrets
 ### Required secrets
 
-<Info>Changed in v5.0.0</Info>
+<Info>Changed in releases after v15.0.1</Info>
 
-`API_KEY_SECRET` is now **mandatory** — the server will not start without it. Generate one with:
+The server no longer requires `API_KEY_SECRET` and ignores it if you set it. Nothing read its value: `QWED_API_KEY_LOOKUP_SECRET` keys API-key and agent-token digests, `QWED_JWT_SECRET_KEY` signs session tokens, and `QWED_AUDIT_SECRET_KEY` signs the audit chain. An existing `.env` file, Compose file or Kubernetes Secret that still sets `API_KEY_SECRET` keeps working.
+
+Releases from v5.1.0 to v15.0.1, and their server images from 8.0.0, refuse to start without `API_KEY_SECRET`. While you run one of them, keep setting it to a generated value:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
@@ -60,19 +62,9 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 API-key lookup digests are now HMAC-SHA256, keyed by the dedicated `QWED_API_KEY_LOOKUP_SECRET` (required — the server fails at startup if it is missing or equal to `QWED_JWT_SECRET_KEY`). Rotating this secret invalidates all existing API-key digests and requires re-issuing every key, so treat it as long-lived. See [Authentication](/api/authentication#api-key-storage-and-migration-v7-2).
 
 Ensure these secrets are rotated regularly:
-- `API_KEY_SECRET` (used for API key hashing — **required**)
 - `OPENAI_API_KEY` (and other provider keys)
-- `API_KEY_SECRET` (used for signing JWTs — **mandatory**, the server will not start without it)
 - `JWT_SECRET_KEY` (used for signing session tokens)
 - `DATABASE_URL` (if using an external database)
-
-<Warning>
-As of v5.0.0, `API_KEY_SECRET` no longer has a default value. You must set it explicitly before starting the server. Generate a secure value with:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-</Warning>
 
 ---
 
