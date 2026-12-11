@@ -460,6 +460,38 @@ document = client.create_verification_context_from_diagnostic(
 
 The mapping preserves the fail-closed invariants: `VERIFIED` documents carry a `sha256` `proof_ref`, while `UNVERIFIABLE` and `BLOCKED` documents carry `proof_ref: null` with admission `DENY`.
 
+## Audit checkpoints
+
+In releases after v15.0.1, `qwed_sdk` exports `verify_checkpoint` and `checkpoint_holds`. Use them to check a [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) offline, against a CSV export of the trail and keys you hold:
+
+```python
+import csv
+import json
+
+from qwed_sdk import AttestationError, checkpoint_holds, verify_checkpoint
+
+with open("checkpoint-2026-12-11.json") as handle:
+    saved = json.load(handle)  # what GET /audit/checkpoint returned
+with open("qwed-jwks.json") as handle:
+    jwks = json.load(handle)
+
+try:
+    claims = verify_checkpoint(saved["checkpoint"], jwks, at=saved["issued_at"], audience=saved["audience"])
+except AttestationError as exc:
+    print("checkpoint does not verify:", exc)
+else:
+    with open("audit.csv", newline="") as handle:
+        reason = checkpoint_holds(claims, csv.DictReader(handle))
+    print("holds" if reason is None else reason)
+```
+
+- `verify_checkpoint(token, jwks, *, issuer, leeway, at, audience)` verifies the token with a key in `jwks` and returns its claims. It raises `AttestationError` unless the token is a `qwed-checkpoint+jwt` token of `qwed.version` `"1.0"` naming an organization, a head entry and a count of entries. Pass `at` (the checkpoint's `issued_at`) to check a kept checkpoint after it has expired, and `audience` (`org:` and a number) to require that organization.
+- `checkpoint_holds(claims, rows)` takes the rows of `GET /audit/export` or `/admin/compliance/export/csv`, as `csv.DictReader` reads them. It returns `None` when the export has the head entry with the same `Entry Hash` and exactly the checkpoint's number of `Chained` rows up to its ID. Otherwise it returns `checkpoint_head_missing_or_changed`, `checkpoint_entries_changed`, or `checkpoint_export_inconsistent`.
+- `checkpoint_holds` counts each entry ID once, so joined exports may repeat a boundary row. The same ID with another hash or chain status is `checkpoint_export_inconsistent`.
+- The export must cover every row up to the head. One export holds at most 1,000 rows (see its `X-Export-Truncated` header), so join exports of shorter periods for a longer trail, or ask the server with `POST /audit/checkpoint/check`.
+
+The TypeScript, Go and Rust SDKs don't read checkpoints.
+
 ## Verification cache
 
 `qwed_sdk.cache.VerificationCache` is the persistent SQLite-backed cache for verification results. It reduces LLM cost on repeated queries.
