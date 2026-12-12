@@ -14,6 +14,8 @@ Add automatic verification to your FastAPI UCP merchant server.
 pip install qwed-ucp fastapi uvicorn
 ```
 
+The middleware requires Starlette 1.0.1 or later. The qwed-ucp README cites CVE-2026-48710, where a `Host` header empties the rebuilt URL path. If you cannot upgrade Starlette yet, put Starlette's `TrustedHostMiddleware` in front of your app.
+
 ---
 
 ## Basic usage
@@ -44,9 +46,31 @@ app.add_middleware(
     verify_methods=["POST", "PUT", "PATCH"],           # Methods to verify
     block_on_failure=True,                              # Return 422 on failure
     include_details=True,                               # Include guard details in error
-    use_advanced_guards=True                            # Run all 6 guards
+    use_advanced_guards=True,                           # Run all 6 guards
+    acknowledge_fail_open=False,                        # Required as True with block_on_failure=False
 )
 ```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `verify_paths` | `["/checkout-sessions", "/checkout", "/cart", "/payment"]` | Path fragments to verify. Pass a list of strings. |
+| `verify_methods` | `["POST", "PUT", "PATCH"]` | HTTP methods to verify, compared without case. Pass a list of strings. |
+| `block_on_failure` | `True` | Return 422 when verification fails. Must be a `bool`. |
+| `include_details` | `True` | Include per-guard details in the error response. |
+| `use_advanced_guards` | `True` | Also run the Line Items, Discount and Currency guards. |
+| `acknowledge_fail_open` | `False` | Must be exactly `True` when `block_on_failure=False`. See [Fail-open mode](#fail-open-mode). |
+
+Passing `verify_paths` or `verify_methods` as a single string (such as `verify_methods="POST"`), or as a list that holds anything but strings, raises `TypeError`. An empty list falls back to the default.
+
+### Which requests are verified
+
+The middleware verifies a request when its method is in `verify_methods` and any `verify_paths` fragment occurs anywhere in its path. So `/checkout-sessions/123` and `/{tenant}/checkout` match `/checkout`.
+
+The middleware checks the path the router dispatches on (`scope["path"]`), the same path under `root_path`, the raw path as sent and percent-decoded, and the rebuilt `request.url.path`. A match on any one verifies the request. It compares each path, and each fragment, both as given and folded: format characters such as zero-width spaces, soft hyphens and the BOM removed, then NFKD normalisation, then case removed. So `/CHECKOUT`, `/tenantA%23/checkout` and a request with a poisoned `Host` header are all verified. When the middleware cannot read the path, it verifies the request and logs the reason.
+
+<Note>
+Because a fragment matches anywhere, the middleware also verifies paths that are not checkouts, such as `/api/payment-reconciliation`. It blocks such a request unless its body is a checkout that verifies. If the defaults are too wide for your routes, pass narrower fragments in `verify_paths`.
+</Note>
 
 ---
 
@@ -104,6 +128,24 @@ When verification fails, the middleware returns a 422 response:
   }
 }
 ```
+
+A guard that raises an exception while it reads the checkout (for example, `{"line_items": [1]}`) counts as a failed verification. The middleware returns the same 422 response with `code: "VERIFICATION_FAILED"` and the message `Verification could not run on this checkout (<ExceptionName>)`, such as `(TypeError)`.
+
+---
+
+## Fail-open mode
+
+`block_on_failure=False` lets a checkout that fails verification reach your handler. You must also pass `acknowledge_fail_open=True`, or the middleware raises `ValueError` when it starts:
+
+```python
+app.add_middleware(
+    QWEDUCPMiddleware,
+    block_on_failure=False,
+    acknowledge_fail_open=True,
+)
+```
+
+In this mode, the middleware logs a warning to the `qwed_ucp.middleware` logger when it starts, and one for each failed checkout it passes on, with the method, path and error. The middleware adds `X-QWED-Verified: false` and `X-QWED-Error` to your handler's response for each failed checkout. Your handler runs without them, so nothing in the request tells it the checkout failed.
 
 ---
 

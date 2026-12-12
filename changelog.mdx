@@ -5,7 +5,92 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [QWED-UCP middleware gate and fail-open](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) · [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED-UCP — The FastAPI and Express middleware verify the full path without case, and fail-open needs an acknowledgment
+
+**Unreleased** · [GitHub PR #65](https://github.com/QWED-AI/qwed-ucp/pull/65) · [GitHub PR #66](https://github.com/QWED-AI/qwed-ucp/pull/66) · [Issue #40](https://github.com/QWED-AI/qwed-ucp/issues/40) · [Issue #43](https://github.com/QWED-AI/qwed-ucp/issues/43) · [Issue #45](https://github.com/QWED-AI/qwed-ucp/issues/45)
+
+> `QWEDUCPMiddleware` decided what to verify from the rebuilt `request.url.path`, with a case-sensitive match. Requests such as `POST /CHECKOUT` or `POST /tenantA%23/checkout` reached the checkout handler with no guard run. The Express middleware matched case-sensitively on `req.path`, which Express makes relative to the mount prefix, so `app.use('/checkout', createQWEDUCPMiddleware())` and `POST /CHECKOUT` skipped verification too. Both middleware now check every spelling of the full path, without case, and fail-open mode must be acknowledged.
+
+### What changed
+
+- **FastAPI gate.** `QWEDUCPMiddleware` checks `scope["path"]`, the path under `root_path`, the raw path as sent and percent-decoded, and the rebuilt `request.url.path`. It compares each one as given and folded (format characters such as zero-width spaces, soft hyphens and the BOM removed, NFKD, case removed). A `verify_paths` fragment found anywhere in any of them verifies the request. A path the middleware cannot read is verified and logged.
+- **FastAPI methods match without case.** `verify_methods=["post"]` now verifies `POST` requests.
+- **Fragments still match anywhere.** Paths that are not checkouts, such as `/api/payment-reconciliation`, are verified and blocked unless their body is a checkout that verifies.
+- **FastAPI guard exceptions fail verification.** A guard that raises while it reads the checkout now gives a 422 `VERIFICATION_FAILED` response with the message `Verification could not run on this checkout (<ExceptionName>)`. Before, the exception escaped the middleware.
+- **FastAPI fail-open logs.** With `block_on_failure=False` and `acknowledge_fail_open=True`, the middleware logs a warning to `qwed_ucp.middleware` when it starts and for each failed checkout it passes on.
+- **Express gate.** `createQWEDUCPMiddleware` checks `req.originalUrl` (without the query, and without the scheme and host for an absolute-form target), `req.url`, `req.baseUrl + req.path` and `req.path`, each raw and percent-decoded, each as given and folded the same way. Methods match without case. A path it cannot read is verified and logged with `console.warn`.
+- **Express fail-open.** With `blockOnFailure: false` and `acknowledgeFailOpen: true`, the Express middleware logs a `console.warn` when it is created and for each failed checkout it passes on. It still sets `X-QWED-Verified: false` and `X-QWED-Error` on the response.
+- **Express tests.** The qwed-ucp CI now runs the Express middleware tests on Express 4.22.3 and 5.3.0.
+- **Starlette 1.0.1 or later.** qwed-ucp now requires Starlette 1.0.1 or later, up from 0.27.0. The qwed-ucp README cites CVE-2026-48710 (a `Host` header that empties the rebuilt URL path) and suggests `TrustedHostMiddleware` for deployments that cannot upgrade yet.
+
+<Warning>
+**Breaking changes.**
+
+- **FastAPI fail-open mode.** Before: from v0.1.0 to v0.4.0, `block_on_failure=False` needed no other option and passed failed checkouts to the handler with no log. After: it raises `ValueError` at startup unless `acknowledge_fail_open=True` (exactly `True`) is also passed: `app.add_middleware(QWEDUCPMiddleware, block_on_failure=False, acknowledge_fail_open=True)`. `block_on_failure` must be a `bool`, or the middleware raises `TypeError`.
+- **FastAPI path and method matching.** Before: from v0.1.0 to v0.4.0, the middleware matched each `verify_paths` fragment case-sensitively in `request.url.path` only, and required an exact `verify_methods` match. After: requests to paths such as `/CHECKOUT` or `/tenantA%23/checkout` are verified, and blocked unless their body is a checkout that verifies.
+- **FastAPI list arguments.** `verify_paths` or `verify_methods` given as a single string, or holding anything but strings, raises `TypeError`. Pass a list of strings.
+- **Express fail-open mode.** Before: from v0.1.0 to v0.4.0, `blockOnFailure: false` needed no other option and passed failed checkouts to the handler with no log. After: `createQWEDUCPMiddleware` throws `Error` unless `acknowledgeFailOpen: true` (exactly `true`) is also passed, and throws `TypeError` when `blockOnFailure` is not a boolean: `app.use(createQWEDUCPMiddleware({ blockOnFailure: false, acknowledgeFailOpen: true }))`.
+- **Express path and method matching.** Before: from v0.1.0 to v0.4.0, the Express middleware verified a request only when `verifyMethods` held its exact method and `req.path`, relative to the mount prefix, contained a fragment case-sensitively. After: requests under a mount prefix, and paths such as `/CHECKOUT`, are verified, and blocked unless their body is a checkout that verifies.
+- **Express list options.** `verifyPaths` or `verifyMethods` that is not an array or `Set` of strings throws `TypeError`. Before: an empty `verifyPaths` array verified no request. After: an empty array means the defaults.
+- **Starlette.** Apps on Starlette below 1.0.1 upgrade Starlette before they install this version.
+</Warning>
+
+See the [FastAPI middleware](/ucp/middleware-fastapi#which-requests-are-verified) and [Express.js middleware](/ucp/middleware-express#which-requests-are-verified) pages.
+
+---
+
+## QWED-UCP — Attestation tokens verify once across workers that share a registry
+
+**Unreleased** · [GitHub PR #64](https://github.com/QWED-AI/qwed-ucp/pull/64) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
+
+> `AttestationGuard` kept consumed token IDs in a set of its own. A token consumed on one worker still verified on another worker with the same key, and the set never dropped an ID. The guard now takes a consume-once registry that workers can share, and the default registry drops IDs after their tokens expire and holds a bounded number.
+
+### What changed
+
+- **`consumed_registry`.** `AttestationGuard(consumed_registry=...)` takes any object with `consume(attestation_id, expires_at)` and `is_consumed(attestation_id)`, such as a Redis-backed registry that every worker shares. The guard refuses a token when `consume` returns anything but `True`, when `is_consumed` returns anything but `False`, or when either method raises.
+- **Bounded in-memory default.** Without `consumed_registry`, each guard creates an `InMemoryConsumedAttestationRegistry`. It keeps each ID for the time its token had left, and at least one hour, plus 60 seconds, on the monotonic clock. It holds at most `max_entries` IDs (100,000 by default) and refuses new tokens when full.
+- **Expired at consume time.** A token whose `exp` passes between decoding and consuming is refused and not recorded. The error now reads `Invalid attestation: Attestation token has already been consumed or has expired`.
+- **New exports.** `qwed_ucp` exports `ConsumedAttestationRegistry`, `ConsumedAttestationRegistryFull` and `InMemoryConsumedAttestationRegistry`.
+
+<Warning>
+**Several workers need one shared registry.** Before: from v0.3.0 to v0.4.0, each `AttestationGuard` kept consumed IDs in an in-memory set of its own that never dropped an ID, so a token consumed on one worker verified again on another. After: the default registry still belongs to one guard in one process. Deployments that verify tokens of the same key in several processes or hosts pass one shared `consumed_registry` to every guard, and create each guard once rather than per request.
+</Warning>
+
+See [Consume-once registry](/ucp/guards#consume-once-registry).
+
+---
+
+## QWED-UCP v0.4.0 — AttestationGuard signs only checkouts it verifies
+
+**v0.4.0** · [GHSA-qfqr-mpqv-rhrv](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-qfqr-mpqv-rhrv) · [GitHub PR #61](https://github.com/QWED-AI/qwed-ucp/pull/61) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
+
+> A release with breaking changes to `AttestationGuard`. A token now attests a checkout that the guard verified itself, and `verify_attestation` accepts only tokens that say so. 0.4.0 refuses tokens issued by 0.3.0.
+
+### Security fix
+
+- **`AttestationGuard` signed failed checkouts, and `verify_attestation` returned `verified=True` for them** ([GHSA-qfqr-mpqv-rhrv](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-qfqr-mpqv-rhrv), high). The advisory lists 0.3.0, the first release with `AttestationGuard`, as affected. A service that accepted a checkout when `verify_attestation(...).verified` was true accepted checkouts that had failed verification.
+
+### What changed
+
+- **`sign_checkout` verifies the checkout itself.** It runs `UCPVerifier`, or the verifier passed as the new `AttestationGuard(verifier=...)` argument, on one JSON snapshot of the checkout, and signs only when the result has status `VERIFIED`. A checkout that does not verify, a verifier that raises, a checkout that is not plain JSON, or a `verification_result` not marked verified gets `verified=False` and no token. A caller's `verification_result` can stop the signing but never allow it, and the `guards_passed` argument is ignored.
+- **Tokens carry `status: "VERIFIED"`.** `verify_attestation` returns `verified=True` only when the token's `verified` claim is the JSON value `true` and its `status` is `"VERIFIED"`. Other tokens return `verified=False` with the error `Attestation does not attest a verified checkout` and are not consumed. `verify_attestation` also requires the `qwed-ucp-attestation` issuer and the `exp`, `iat`, `iss` and `jti` claims.
+- **`expected_checkout`.** `verify_attestation(expected_checkout=...)` requires the token to hash exactly that checkout, or returns `verified=False` with `Invalid attestation context: checkout binding mismatch`.
+- **`create_receipt` records the guard's verdict.** The receipt's `verified` is `true` only when the guard's verifier verifies the checkout and a `verification_result` passed in is marked verified.
+
+<Warning>
+**Upgrading from 0.3.0.**
+
+- **Signing.** Before: `sign_checkout` signed any verification result, failed ones included, and returned `verified=True`. After: it returns `verified=False` and no token for a checkout that does not verify. Check `verified` before using `token`, and pass checkouts as plain JSON values.
+- **Verifying.** Before: `verify_attestation` returned `verified=True` for any validly signed, context-bound token that was not consumed, whatever its `verified` claim. After: it also requires `verified: true` and `status: "VERIFIED"` in the token. Pass `expected_checkout` with the checkout the service is about to act on.
+- **Tokens from 0.3.0.** They have no `status` claim and 0.4.0 refuses them. Upgrade signers and verifiers together.
+- **Receipts.** Before: `create_receipt` copied `verified` from the `verification_result` passed in. After: it is the guard's own verdict on the checkout.
+</Warning>
+
+See [Attestation guard](/ucp/guards#10-attestation-guard).
 
 ---
 

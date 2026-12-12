@@ -166,9 +166,51 @@ async def checkout(): ...
 ```python
 app.add_middleware(
     QWEDUCPMiddleware,
-    verify_paths=["/checkout", "/api/v1/checkout"]  # Must match your routes
+    verify_paths=["/checkout", "/api/v1/checkout"]  # Fragments match anywhere in the path, without case
 )
 ```
+
+Pass `verify_paths` and `verify_methods` as lists of strings. A single string raises `TypeError`.
+
+---
+
+### FastAPI middleware raises `ValueError` at startup
+
+**Cause:** You set `block_on_failure=False` without `acknowledge_fail_open=True`. Fail-open mode lets checkouts that fail verification reach your handler, so the middleware refuses to start until you acknowledge it.
+
+**Solution:** Keep the default `block_on_failure=True`, or acknowledge fail-open mode explicitly:
+
+```python
+app.add_middleware(
+    QWEDUCPMiddleware,
+    block_on_failure=False,
+    acknowledge_fail_open=True,
+)
+```
+
+See [Fail-open mode](/ucp/middleware-fastapi#fail-open-mode).
+
+---
+
+### Express middleware throws `Error` or `TypeError` at startup
+
+**Cause:** `createQWEDUCPMiddleware` checks its options when you call it:
+
+- `blockOnFailure: false` without `acknowledgeFailOpen: true` throws `Error`. Fail-open mode lets checkouts that fail verification reach your handler, so it must be acknowledged.
+- `blockOnFailure` that is not a boolean throws `TypeError`.
+- `verifyPaths` or `verifyMethods` that is not an array or `Set` of strings (for example, `verifyMethods: 'POST'`) throws `TypeError`.
+
+**Solution:** Pass arrays of strings, keep the default `blockOnFailure: true`, or acknowledge fail-open mode explicitly:
+
+```javascript
+app.use(createQWEDUCPMiddleware({
+  verifyMethods: ['POST', 'PUT', 'PATCH'],
+  blockOnFailure: false,
+  acknowledgeFailOpen: true,
+}));
+```
+
+See [Fail-open mode](/ucp/middleware-express#fail-open-mode).
 
 ---
 
@@ -255,7 +297,7 @@ if checkout_hash in verified_cache:
 
 ### `UNPARSEABLE_REQUEST` (422) from middleware
 
-**Cause:** The FastAPI or Express middleware received a request on a protected path (`/checkout-sessions`, `/checkout`, `/cart`, `/payment`) that it could not parse as a JSON object, so it failed closed before running guards.
+**Cause:** The FastAPI or Express middleware received a request on a protected path (one that contains a configured path fragment, by default `/checkout-sessions`, `/checkout`, `/cart` or `/payment`) that it could not parse as a JSON object, so it failed closed before running guards.
 
 **Common triggers:**
 
