@@ -5,7 +5,28 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED-UCP — Attestation tokens verify once across workers that share a registry
+
+**Unreleased** · [GitHub PR #64](https://github.com/QWED-AI/qwed-ucp/pull/64) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
+
+> `AttestationGuard` kept consumed token IDs in a set of its own. A token consumed on one worker still verified on another worker with the same key, and the set never dropped an ID. The guard now takes a consume-once registry that workers can share, and the default registry drops IDs after their tokens expire and holds a bounded number.
+
+### What changed
+
+- **`consumed_registry`.** `AttestationGuard(consumed_registry=...)` takes any object with `consume(attestation_id, expires_at)` and `is_consumed(attestation_id)`, such as a Redis-backed registry that every worker shares. The guard refuses a token when `consume` returns anything but `True`, when `is_consumed` returns anything but `False`, or when either method raises.
+- **Bounded in-memory default.** Without `consumed_registry`, each guard creates an `InMemoryConsumedAttestationRegistry`. It keeps each ID for the time its token had left, and at least one hour, plus 60 seconds, on the monotonic clock. It holds at most `max_entries` IDs (100,000 by default) and refuses new tokens when full.
+- **Expired at consume time.** A token whose `exp` passes between decoding and consuming is refused and not recorded. The error now reads `Invalid attestation: Attestation token has already been consumed or has expired`.
+- **New exports.** `qwed_ucp` exports `ConsumedAttestationRegistry`, `ConsumedAttestationRegistryFull` and `InMemoryConsumedAttestationRegistry`.
+
+<Warning>
+**Several workers need one shared registry.** Before: from v0.3.0 to v0.4.0, each `AttestationGuard` kept consumed IDs in an in-memory set of its own that never dropped an ID, so a token consumed on one worker verified again on another. After: the default registry still belongs to one guard in one process. Deployments that verify tokens of the same key in several processes or hosts pass one shared `consumed_registry` to every guard, and create each guard once rather than per request.
+</Warning>
+
+See [Consume-once registry](/ucp/guards#consume-once-registry).
 
 ---
 

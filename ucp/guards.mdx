@@ -409,8 +409,79 @@ print(result.details)   # Decoded JWT payload
 ```
 
 <Warning>
-Attestations are single-use by default. When `consume=True` (the default), the guard records the JWT's `jti` and rejects any later call that presents the same token. Set `consume=False` only for read-only inspection.
+Attestations are single-use by default. When `consume=True` (the default), the guard records the JWT's `jti` in its consume-once registry and rejects any later call that presents the same token. With `consume=False`, the guard only checks that the token is unconsumed and leaves its one use for a later call. Set `consume=False` only for read-only inspection.
 </Warning>
+
+### Consume-once registry
+
+The guard keeps consumed `jti` values in a consume-once registry. Pass one as `consumed_registry` when you create the guard. Without it, each guard creates its own `InMemoryConsumedAttestationRegistry`.
+
+The in-memory registry:
+
+- Belongs to one process, and only guards given the same instance share it. Restarting the process empties it.
+- Keeps each ID for the time its token had left, and at least one hour (the lifetime of the tokens `sign_checkout` issues), plus 60 seconds. It measures this on the monotonic clock, so a wall clock that jumps forward does not drop an ID early.
+- Refuses a token whose `exp` has already passed when it is consumed, and does not record it. `verify_attestation` returns `verified=False` with the error `Invalid attestation: Attestation token has already been consumed or has expired`.
+- Holds at most `max_entries` IDs (100,000 by default). When it is full, it refuses new tokens rather than drop an ID whose token could still be replayed. `verify_attestation` then returns `verified=False` with an error that says the registry is full.
+
+```python
+from qwed_ucp import AttestationGuard, InMemoryConsumedAttestationRegistry
+
+registry = InMemoryConsumedAttestationRegistry(max_entries=50_000)
+
+# Both guards read QWED_ATTESTATION_SECRET from the environment,
+# run in this process and see each other's consumed tokens
+checkout_api = AttestationGuard(consumed_registry=registry)
+payment_api = AttestationGuard(consumed_registry=registry)
+```
+
+<Warning>
+Every guard that verifies tokens signed with the same key must share one registry. With a registry each, a token consumed on one worker, process or host verifies again on another. Create the guard once and reuse it: a guard created per request starts with an empty registry and never sees a token as consumed.
+</Warning>
+
+#### Share a registry across workers
+
+For several processes or hosts, pass a `consumed_registry` backed by a shared store. Any object with these two methods works (the `ConsumedAttestationRegistry` protocol). `AttestationGuard` raises `TypeError` when the object lacks either one.
+
+| Method | Description |
+|--------|-------------|
+| `consume(attestation_id, expires_at)` | Records the ID atomically. Returns `True` only when the ID was not consumed before and `expires_at` (the token's `exp`, in Unix seconds) is still ahead. Refuse an expired token inside the same atomic step, and keep the record at least until `expires_at`. |
+| `is_consumed(attestation_id)` | Returns `False` only when the ID has not been consumed. |
+
+The guard refuses the token when `consume` returns anything but `True`, when `is_consumed` returns anything but `False`, or when either method raises (for example, when the store is unreachable).
+
+This Redis registry checks the expiry and records the ID in one Lua script, on Redis's own clock:
+
+```python
+import redis
+from qwed_ucp import AttestationGuard
+
+# Expiry check and SET NX in one atomic step, on Redis's own clock.
+_CONSUME = """
+local left = tonumber(ARGV[1]) - tonumber(redis.call('TIME')[1])
+if left <= 0 then return 0 end
+if redis.call('SET', KEYS[1], 1, 'NX', 'EX', math.max(left, 3600) + 60) then return 1 end
+return 0
+"""
+
+class RedisConsumedAttestations:
+    """Consume-once IDs in Redis, shared by every worker."""
+
+    def __init__(self, client, prefix="qwed-ucp:attestation:"):
+        self.client, self.prefix = client, prefix
+        self._consume = client.register_script(_CONSUME)
+
+    def consume(self, attestation_id: str, expires_at: int) -> bool:
+        # 1 only for the first caller, while the token is unexpired
+        return self._consume(keys=[self.prefix + attestation_id], args=[expires_at]) == 1
+
+    def is_consumed(self, attestation_id: str) -> bool:
+        return self.client.exists(self.prefix + attestation_id) == 1
+
+# Reads QWED_ATTESTATION_SECRET from the environment
+attester = AttestationGuard(
+    consumed_registry=RedisConsumedAttestations(redis.Redis(host="redis.internal", port=6379)),
+)
+```
 
 ### Usage - create a receipt
 
