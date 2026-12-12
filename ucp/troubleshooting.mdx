@@ -166,9 +166,29 @@ async def checkout(): ...
 ```python
 app.add_middleware(
     QWEDUCPMiddleware,
-    verify_paths=["/checkout", "/api/v1/checkout"]  # Must match your routes
+    verify_paths=["/checkout", "/api/v1/checkout"]  # Fragments match anywhere in the path, without case
 )
 ```
+
+Pass `verify_paths` and `verify_methods` as lists of strings. A single string raises `TypeError`.
+
+---
+
+### FastAPI middleware raises `ValueError` at startup
+
+**Cause:** You set `block_on_failure=False` without `acknowledge_fail_open=True`. Fail-open mode lets checkouts that fail verification reach your handler, so the middleware refuses to start until you acknowledge it.
+
+**Solution:** Keep the default `block_on_failure=True`, or acknowledge fail-open mode explicitly:
+
+```python
+app.add_middleware(
+    QWEDUCPMiddleware,
+    block_on_failure=False,
+    acknowledge_fail_open=True,
+)
+```
+
+See [Fail-open mode](/ucp/middleware-fastapi#fail-open-mode).
 
 ---
 
