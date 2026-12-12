@@ -294,7 +294,7 @@ The server uses the canonical encoding for the evidence of every engine that has
 
 The server refuses evidence nested too deeply to encode instead of hashing it the earlier way. The schema and UCP routes then return `BLOCKED`.
 
-The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. The TypeScript, Go and Rust SDKs don't yet rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
+The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. In releases after v16.0.0, the TypeScript, Go and Rust SDKs rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). See [Rebuild a `proof_ref` in TypeScript, Go or Rust](#rebuild-a-proof_ref-in-typescript-go-or-rust). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
 
 <Warning>
 In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
@@ -303,6 +303,159 @@ In releases after v15.0.1, the same request gives a different `proof_ref` than e
 - Records and tokens made by earlier releases aren't rewritten. A token with no `qwed.proof_encoding` is read as the earlier encoding.
 - Upgrade every server process together. A v15.0.1 server compares only in the earlier encoding, so it answers `BLOCKED` when `/verification-context/from-diagnostic` gets a token that names `canonical-json-1`.
 </Warning>
+
+### Rebuild a `proof_ref` in TypeScript, Go or Rust
+
+In releases after v16.0.0, the TypeScript, Go and Rust SDKs export the canonical encoding, so you can rebuild a `proof_ref` from evidence instead of trusting the one the token signs. They rebuild only a `proof_ref` whose token names `canonical-json-1`. A token without `qwed.proof_encoding` has a `proof_ref` in the earlier, Python-specific encoding, and these functions don't rebuild it.
+
+The three SDKs follow the same rules:
+
+- **Refuse any other encoding first.** Check that the token names `canonical-json-1` before you rebuild anything, and refuse the token when it doesn't.
+- **Hash stored canonical text as it is.** An audit row's `proof_evidence` is already the canonical text, so hash it with the SDK's statement hash and don't read it back. The canonical encoding of 2^64 is `18446744073709552000`, which, read back, is an integer no double holds exactly, so the SDK refuses it.
+- **Read JSON text with the SDK's reader.** Evidence you hold as ordinary JSON text goes through the SDK's own reader, which reads it as the server does. A number written without a fraction or exponent is an integer and must be exact. A number with either, of any length, reads as the nearest double, rounded once (half to even).
+- **Refusals.** The SDKs refuse anything the encoding can't hold and never fall back to another encoding.
+
+The three SDKs sort keys by UTF-16 code units, write no whitespace, keep non-ASCII characters as they are with no Unicode normalization, and write numbers as RFC 8785 does (`1.0` is `1`, `-0` is `0`). Of two shortest forms equally close to a double, they write the even one, so `1000000000000000.25` encodes as `1000000000000000.2`. qwed-verification checks the server and the TypeScript, Go and Rust SDKs against one shared file of test vectors for this encoding. The project wrote the vectors by hand from the Verification Context spec and RFC 8785.
+
+#### TypeScript
+
+| Export | Description |
+|--------|-------------|
+| `canonicalJson(value)` | Encodes a JavaScript value in the canonical encoding and returns the text |
+| `canonicalJsonOfText(text)` | Reads JSON text as the server does and returns its canonical encoding |
+| `computeProofRef(value)` | Resolves to `sha256:<hex>` of `canonicalJson(value)` |
+| `proofRefOfJsonText(text)` | Resolves to `sha256:<hex>` of `canonicalJsonOfText(text)` |
+| `PROOF_ENCODING` | `"canonical-json-1"`, the `qwed.proof_encoding` value of this encoding |
+| `CanonicalJsonError` | The SDK throws it for anything the encoding can't hold. Its `reason` says why |
+
+```typescript
+import { proofRefOfJsonText, statementHash, PROOF_ENCODING } from '@qwed-ai/sdk';
+
+// Only a proof_ref in this encoding can be rebuilt here; refuse any other.
+if (claims.qwed.proof_encoding !== PROOF_ENCODING) {
+  throw new Error('the token names no encoding this check rebuilds');
+}
+let rebuilt: string;
+if (row) {
+  // An audit row's proof_evidence is already the canonical text: hash it as it is.
+  rebuilt = await statementHash(row.proof_evidence);
+} else if (evidenceJson !== undefined) {
+  // Evidence you hold as ordinary JSON text: encode it, then hash (throws CanonicalJsonError).
+  rebuilt = await proofRefOfJsonText(evidenceJson);
+} else {
+  throw new Error('no evidence to rebuild the proof_ref from');
+}
+if (rebuilt !== claims.qwed.proof_hash) {
+  throw new Error('the evidence is not what the token signed');
+}
+```
+
+`statementHash(text)` returns `sha256:<hex>` of the text's UTF-8 bytes and nothing more. Read JSON text with `canonicalJsonOfText`, not `JSON.parse`. `JSON.parse` keeps the last value of a key named twice and reads `9007199254740993` as `9007199254740992`, so you would hash text that says something else. The SDK keeps keys such as `__proto__` as ordinary keys.
+
+`CanonicalJsonError.reason` is one of:
+
+| `reason` | Refused input |
+|----------|---------------|
+| `not_json` | Text that isn't JSON, or a `text` argument that isn't a string |
+| `non_finite` | A number that isn't finite, including a literal beyond any double |
+| `inexact_integer` | An integer no IEEE-754 double holds exactly |
+| `lone_surrogate` | A lone UTF-16 surrogate |
+| `duplicate_key` | A key named twice in one object of JSON text |
+| `unsupported_value` | A value JSON has no form for (such as `undefined`, a `Date` or a `Map`), an array with a hole, a value that contains itself, or a value nested too deeply |
+
+#### Go
+
+| Export | Description |
+|--------|-------------|
+| `CanonicalJSON(value any) (string, error)` | Encodes a Go value in the canonical encoding: `nil`, `bool`, `string`, `float64`, the integer kinds, `[]any` and `map[string]any` |
+| `CanonicalJSONOfText(text string) (string, error)` | Reads JSON text as the server does and returns its canonical encoding |
+| `ComputeProofRef(value any) (string, error)` | Returns `sha256:<hex>` of `CanonicalJSON(value)` |
+| `ProofRefOfJSONText(text string) (string, error)` | Returns `sha256:<hex>` of `CanonicalJSONOfText(text)` |
+| `ProofEncodingCanonicalJSON` | `"canonical-json-1"`, the `qwed.proof_encoding` value of this encoding |
+
+```go
+// Only a proof_ref in this encoding can be rebuilt here; refuse any other.
+if claims.QWED.ProofEncoding != qwed.ProofEncodingCanonicalJSON {
+    return errors.New("the token names no encoding this check rebuilds")
+}
+var rebuilt string
+switch {
+case haveRow:
+    // An audit row's proof_evidence is already the canonical text: hash it as it is.
+    rebuilt = qwed.StatementHash(row.ProofEvidence)
+case haveJSON:
+    // Evidence you hold as ordinary JSON text: encode it, then hash.
+    var err error
+    if rebuilt, err = qwed.ProofRefOfJSONText(evidenceJSON); err != nil {
+        return err
+    }
+default:
+    return errors.New("no evidence to rebuild the proof_ref from")
+}
+if rebuilt != claims.QWED.ProofHash {
+    return errors.New("the evidence is not what the token signed")
+}
+```
+
+Read JSON text with `CanonicalJSONOfText`, not `encoding/json`. `encoding/json` keeps the last value of a key named twice, replaces a lone surrogate with U+FFFD, and reads `9007199254740993` into a `float64` as `9007199254740992`, so you would hash text that says something else. To encode a struct, marshal it to JSON text first and call `CanonicalJSONOfText`.
+
+Every refusal wraps `ErrCanonicalJSON` and one of the errors below. Test for them with `errors.Is`.
+
+| Error | Refused input |
+|-------|---------------|
+| `ErrNotJSON` | Text that isn't JSON, or text given to `CanonicalJSONOfText` that isn't UTF-8 |
+| `ErrNonFinite` | A number that isn't finite, including a literal beyond any double |
+| `ErrInexactInteger` | An integer no IEEE-754 double holds exactly |
+| `ErrLoneSurrogate` | A lone UTF-16 surrogate |
+| `ErrDuplicateKey` | A key named twice in one object of JSON text |
+| `ErrUnsupportedValue` | A value JSON has no form for, such as a struct, a `json.Number` or a pointer. Also a Go string or key given to `CanonicalJSON` that isn't UTF-8, a `float32`, a nil `[]any` or `map[string]any` (`encoding/json` writes those as `null`), or more than 10,000 arrays and objects nested in one another (values inside them don't count) |
+
+#### Rust
+
+The `qwed` crate exports these from its root:
+
+| Export | Description |
+|--------|-------------|
+| `canonical_json(&value)` | Encodes a `serde_json::Value` in the canonical encoding and returns `Result<String, CanonicalJsonError>` |
+| `canonical_json_of_text(text)` | Reads JSON text as the server does and returns its canonical encoding |
+| `compute_proof_ref(&value)` | Returns `sha256:<hex>` of `canonical_json(&value)` |
+| `proof_ref_of_json_text(text)` | Returns `sha256:<hex>` of `canonical_json_of_text(text)` |
+| `PROOF_ENCODING_CANONICAL_JSON` | `"canonical-json-1"`, the `qwed.proof_encoding` value of this encoding |
+| `CanonicalJsonError` | The error for anything the encoding can't hold. Its `reason()` names it as the shared vectors do |
+
+```rust
+// Only a proof_ref in this encoding can be rebuilt here; refuse any other.
+if claims.qwed.proof_encoding.as_deref() != Some(qwed::PROOF_ENCODING_CANONICAL_JSON) {
+    return Err("the token names no encoding this check rebuilds".into());
+}
+let rebuilt = if let Some(row) = &row {
+    // An audit row's proof_evidence is already the canonical text: hash it as it is.
+    qwed::statement_hash(&row.proof_evidence)
+} else if let Some(text) = &evidence_json {
+    // Evidence you hold as ordinary JSON text: encode it, then hash.
+    qwed::proof_ref_of_json_text(text)?
+} else {
+    return Err("no evidence to rebuild the proof_ref from".into());
+};
+if rebuilt != claims.qwed.proof_hash {
+    return Err("the evidence is not what the token signed".into());
+}
+```
+
+Read JSON text with `canonical_json_of_text`, not `serde_json::from_str`. A `Value` that `serde_json` parses keeps the last value of a key named twice and reads an integer past `u64` as the nearest `f64`, so you would hash text that says something else. `canonical_json` reads each `Number` back from its own text, so when a crate in your build turns on `serde_json`'s `arbitrary_precision` feature, the SDK refuses a wide integer such as `18446744073709551617` instead of rounding it.
+
+| `CanonicalJsonError` variant | `reason()` | Refused input |
+|------------------------------|------------|---------------|
+| `NotJson` | `not_json` | Text that isn't JSON |
+| `NonFinite` | `non_finite` | A number that isn't finite, including a literal beyond any double |
+| `InexactInteger` | `inexact_integer` | An integer no IEEE-754 double holds exactly, including a `u64` or `i64` value |
+| `LoneSurrogate` | `lone_surrogate` | A lone UTF-16 surrogate |
+| `DuplicateKey` | `duplicate_key` | A key named twice in one object of JSON text |
+| `TooDeep` | `unsupported_value` | More than 128 arrays and objects nested in one another (values inside them don't count) |
+
+<Note>
+The Rust SDK bounds nesting at 128 arrays and objects (`MAX_CANONICAL_DEPTH`), `serde_json`'s own limit, so a small thread stack never overflows. The server encodes deeper evidence, so the Rust SDK can refuse with `TooDeep` evidence whose `proof_ref` the server computed. The TypeScript and Go SDKs allow deeper nesting.
+</Note>
 
 ## Issuing attestations
 
