@@ -48,6 +48,7 @@ const middleware = createQWEDUCPMiddleware({
   verifyPaths: ['/checkout-sessions', '/checkout'],
   verifyMethods: ['POST', 'PUT', 'PATCH'],
   blockOnFailure: true,
+  acknowledgeFailOpen: false, // Must be true when blockOnFailure is false
   onVerified: (result, req) => {
     console.log(`✅ Verified: ${result.guardsPassed} guards passed`);
   },
@@ -58,6 +59,27 @@ const middleware = createQWEDUCPMiddleware({
 
 app.use(middleware);
 ```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `verifyPaths` | `['/checkout', '/checkout-sessions', '/payment', '/cart']` | Path fragments to verify. Pass an array or `Set` of strings. |
+| `verifyMethods` | `['POST', 'PUT', 'PATCH']` | HTTP methods to verify, compared without case. Pass an array or `Set` of strings. |
+| `blockOnFailure` | `true` | Return 422 when verification fails. Must be a boolean. |
+| `acknowledgeFailOpen` | `false` | Must be exactly `true` when `blockOnFailure` is `false`. See [Fail-open mode](#fail-open-mode). |
+| `onVerified` | `null` | Callback run with `(result, req)` when a checkout verifies. |
+| `onFailed` | `null` | Callback run with `(result, req)` when a checkout fails verification. |
+
+`createQWEDUCPMiddleware` throws `TypeError` when `verifyPaths` or `verifyMethods` is anything but an array or `Set` (such as the single string `'POST'`), when either holds anything but strings, or when `blockOnFailure` is not a boolean. An empty array falls back to the default.
+
+### Which requests are verified
+
+The middleware verifies a request when its method is in `verifyMethods` and any `verifyPaths` fragment occurs anywhere in its path. So `/checkout-sessions/123` and `/tenantA/checkout` match `/checkout`.
+
+The middleware checks the full `req.originalUrl` (without the query, and without the scheme and host for an absolute-form target), `req.url`, `req.baseUrl + req.path` and `req.path`. It checks each one raw and percent-decoded. It compares each, and each fragment, both as given and folded: Unicode format characters such as zero-width spaces, soft hyphens and the BOM removed, then NFKD normalisation, then case removed. A match on any form verifies the request. So `/CHECKOUT` is verified, and so is a checkout under a mount prefix such as `app.use('/checkout', createQWEDUCPMiddleware())`, where `req.path` is `/`. When the middleware cannot read the path, it verifies the request and logs the reason with `console.warn`.
+
+<Note>
+Because a fragment matches anywhere, the middleware also verifies paths that are not checkouts, such as `/api/payment-reconciliation`. It blocks such a request unless its body is a checkout that verifies. If the defaults are too wide for your routes, pass narrower fragments in `verifyPaths`.
+</Note>
 
 ---
 
@@ -120,6 +142,21 @@ When verification fails:
   ]
 }
 ```
+
+---
+
+## Fail-open mode
+
+`blockOnFailure: false` lets a checkout that fails verification reach your handler. You must also pass `acknowledgeFailOpen: true`, or `createQWEDUCPMiddleware` throws an `Error` when you call it:
+
+```javascript
+app.use(createQWEDUCPMiddleware({
+  blockOnFailure: false,
+  acknowledgeFailOpen: true,
+}));
+```
+
+In this mode, the middleware logs a `console.warn` when you create it, and one for each failed checkout it passes on, with the method, the original URL and the error. Before it calls your handler, it sets `X-QWED-Verified: false` and `X-QWED-Error` on the response, so your handler can read them with `res.get('X-QWED-Verified')`.
 
 ---
 

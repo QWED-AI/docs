@@ -192,6 +192,28 @@ See [Fail-open mode](/ucp/middleware-fastapi#fail-open-mode).
 
 ---
 
+### Express middleware throws `Error` or `TypeError` at startup
+
+**Cause:** `createQWEDUCPMiddleware` checks its options when you call it:
+
+- `blockOnFailure: false` without `acknowledgeFailOpen: true` throws `Error`. Fail-open mode lets checkouts that fail verification reach your handler, so it must be acknowledged.
+- `blockOnFailure` that is not a boolean throws `TypeError`.
+- `verifyPaths` or `verifyMethods` that is not an array or `Set` of strings (for example, `verifyMethods: 'POST'`) throws `TypeError`.
+
+**Solution:** Pass arrays of strings, keep the default `blockOnFailure: true`, or acknowledge fail-open mode explicitly:
+
+```javascript
+app.use(createQWEDUCPMiddleware({
+  verifyMethods: ['POST', 'PUT', 'PATCH'],
+  blockOnFailure: false,
+  acknowledgeFailOpen: true,
+}));
+```
+
+See [Fail-open mode](/ucp/middleware-express#fail-open-mode).
+
+---
+
 ### Express middleware returns `500 INTERNAL_VERIFICATION_ERROR`
 
 **Cause:** A guard raised an unexpected exception mid-verification. The Express middleware fails closed on this path — it does **not** call `next()`, and the client receives:
@@ -275,7 +297,7 @@ if checkout_hash in verified_cache:
 
 ### `UNPARSEABLE_REQUEST` (422) from middleware
 
-**Cause:** The FastAPI or Express middleware received a request on a protected path (`/checkout-sessions`, `/checkout`, `/cart`, `/payment`) that it could not parse as a JSON object, so it failed closed before running guards.
+**Cause:** The FastAPI or Express middleware received a request on a protected path (one that contains a configured path fragment, by default `/checkout-sessions`, `/checkout`, `/cart` or `/payment`) that it could not parse as a JSON object, so it failed closed before running guards.
 
 **Common triggers:**
 
