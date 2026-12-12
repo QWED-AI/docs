@@ -350,10 +350,11 @@ result = guard.verify_platform_fee(
 
 Every attestation is bound to a **single verification event**. You must pass a unique `transaction_attempt_id` and a one-time `request_nonce` when signing — the same values must be supplied at verify time. This prevents an attestation from one checkout being replayed against another.
 
+`sign_checkout` verifies the checkout itself and signs only a checkout that verifies. It runs `UCPVerifier` by default, or the verifier you pass as `AttestationGuard(verifier=...)`, on one JSON snapshot of the checkout. The guard trusts that verifier completely: a verifier that verifies everything gets everything signed. The signed snapshot is the one it verified and hashed.
+
 ```python
 import uuid
-from qwed_ucp import UCPVerifier
-from qwed_ucp.guards.attestation import AttestationGuard
+from qwed_ucp import AttestationGuard
 
 # Production: provide a secret key or set QWED_ATTESTATION_SECRET env var
 guard = AttestationGuard(secret_key="your-secret-key")
@@ -365,46 +366,71 @@ guard = AttestationGuard(allow_insecure=True)
 transaction_attempt_id = str(uuid.uuid4())
 request_nonce = str(uuid.uuid4())
 
-# You can pass a UCPVerificationResult directly — no need to convert to a dict
-checkout = {"currency": "USD", "totals": [{"type": "total", "amount": 82.79}]}
-verifier = UCPVerifier()
-verification = verifier.verify_checkout(checkout)
+# A checkout UCPVerifier verifies (tax and line items carry their basis)
+checkout = {
+    "currency": "USD",
+    "status": "incomplete",
+    "tax_rate": 0.0825,
+    "line_items": [{"id": "bouquet_roses", "quantity": 1, "price": 100.00}],
+    "totals": [
+        {"type": "subtotal", "amount": 100.00},
+        {"type": "tax", "amount": 8.25},
+        {"type": "total", "amount": 108.25},
+    ],
+}
 
 signed = guard.sign_checkout(
     checkout=checkout,
-    verification_result=verification,
-    guards_passed=[g.guard_name for g in verification.guards if g.verified],
+    verification_result=None,        # optional: it can stop signing, never allow it
     transaction_attempt_id=transaction_attempt_id,
     request_nonce=request_nonce,
     session_id="sess_abc123",       # optional
     merchant_id="merchant_42",       # optional
 )
 
+if not signed.verified:
+    # The checkout did not verify: no token was issued
+    raise RuntimeError(signed.error)
+
 print(signed.token)                              # JWT token string
-print(signed.verified)                          # True on success
-print(signed.details["attestation_id"])          # UUID — matches JWT `jti`
-print(signed.details["checkout_hash"])           # SHA-256 of checkout
+print(signed.details["attestation_id"])          # UUID, matches JWT `jti`
+print(signed.details["checkout_hash"])           # SHA-256 of the verified checkout
 ```
 
+`sign_checkout` returns `verified=False` and `token=None` when:
+
+- The checkout does not verify (its status is not `VERIFIED`).
+- The verifier raises.
+- The checkout is not plain JSON. Only exact `dict` (with string keys), `list`, `str`, `int`, `float`, `bool` and `None` values are accepted: no subclasses, tuples, NaN or infinity.
+- You pass a `verification_result` that is not marked verified. It must have `verified` set to `True`, and `status` set to `VERIFIED` when it has a status.
+
 <Note>
-`verification_result` accepts either a `UCPVerificationResult` returned by `UCPVerifier.verify_checkout(...)` or a legacy `{"verified": bool, "errors": [...]}` dict. Both are normalized internally.
+`verification_result` accepts a `UCPVerificationResult`, a `{"verified": bool, "errors": [...]}` dict or `None`. It never makes a checkout verify: a result not marked verified only stops the signing. The `guards_passed` argument is ignored. The token lists the guards of the verifier's own result.
 </Note>
 
 ### Usage - verify an attestation
 
 Verification is fail-closed on binding mismatch. You must pass the same `transaction_attempt_id` and `request_nonce` used when signing; any mismatch — or a missing `jti`, or a token that has already been consumed — returns `verified=False`.
 
+`verify_attestation` returns `verified=True` only for a token whose `verified` claim is the JSON value `true` and whose `status` claim is `"VERIFIED"`. Any other token returns `verified=False` with the error `Attestation does not attest a verified checkout`, and is not consumed. Tokens issued by qwed-ucp 0.3.0 carry no `status` claim, so 0.4.0 and later refuse them.
+
+Pass `expected_checkout` with the checkout you are about to act on. The token must then hash exactly that checkout, or `verify_attestation` returns `verified=False` with the error `Invalid attestation context: checkout binding mismatch`. Without it, a token shows only that *a* checkout verified for this attempt and nonce, not which one.
+
 ```python
 result = guard.verify_attestation(
-    token="eyJ...",
+    token=signed.token,
     expected_transaction_attempt_id=transaction_attempt_id,
     expected_request_nonce=request_nonce,
     expected_session_id="sess_abc123",   # optional, enforced if provided
     expected_merchant_id="merchant_42",   # optional, enforced if provided
+    expected_checkout=checkout,           # the checkout you are about to act on
     consume=True,                         # mark token consumed to prevent replay
 )
 
-print(result.verified)  # True if valid, unexpired, bindings match, not consumed
+if not result.verified:
+    # Bad signature, expired, wrong context or checkout, replay, or not a verified checkout
+    raise RuntimeError(result.error)
+
 print(result.details)   # Decoded JWT payload
 ```
 
@@ -485,7 +511,7 @@ attester = AttestationGuard(
 
 ### Usage - create a receipt
 
-`create_receipt` produces a non-cryptographic audit summary that pairs with an attestation. The `attestation_id` should be the same UUID returned in `sign_checkout(...).details["attestation_id"]`, and `transaction_attempt_id` must match the value bound into the JWT.
+`create_receipt` produces a non-cryptographic audit summary that pairs with an attestation. Its `verified` field is the guard's own verdict on the checkout, as in `sign_checkout`: `true` only when the verifier verifies the checkout and any `verification_result` you pass is marked verified. The `attestation_id` should be the same UUID returned in `sign_checkout(...).details["attestation_id"]`, and `transaction_attempt_id` must match the value bound into the JWT.
 
 ```python
 receipt = guard.create_receipt(
@@ -499,7 +525,7 @@ receipt = guard.create_receipt(
 print(receipt["receipt_id"])              # "QWED-<attestation-id-uppercase>"
 print(receipt["attestation_id"])          # Matches the JWT `jti`
 print(receipt["transaction_attempt_id"])  # Same value passed to sign_checkout
-print(receipt["verified"])                # True
+print(receipt["verified"])                # True only when the guard's verifier verifies the checkout
 print(receipt["engine"])                  # "QWED-Deterministic-v1"
 ```
 
@@ -517,8 +543,9 @@ print(receipt["engine"])                  # "QWED-Deterministic-v1"
 | `session_id` | `string` \| `null` | Optional session binding, enforced at verify time when set |
 | `merchant_id` | `string` \| `null` | Optional merchant binding, enforced at verify time when set |
 | `previous_attestation_id` | `string` \| `null` | Optional predecessor for audit chains |
-| `verified` | `bool` | Whether the checkout passed verification |
-| `guards_passed` | `array` | List of guard names that passed |
+| `verified` | `bool` | Always `true`: the guard signs only a checkout that verifies |
+| `status` | `string` | Always `"VERIFIED"`. Tokens issued before 0.4.0 have no `status` and are refused |
+| `guards_passed` | `array` | Names of the guards in the verifier's result |
 | `errors` | `array` | List of errors (if any) |
 | `engine` | `string` | `"QWED-Deterministic-v1"` |
 | `verification_mode` | `string` | `"deterministic"` |

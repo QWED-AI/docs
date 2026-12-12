@@ -5,7 +5,7 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
 
 ---
 
@@ -27,6 +27,36 @@ Jump to: [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verif
 </Warning>
 
 See [Consume-once registry](/ucp/guards#consume-once-registry).
+
+---
+
+## QWED-UCP v0.4.0 — AttestationGuard signs only checkouts it verifies
+
+**v0.4.0** · [GHSA-qfqr-mpqv-rhrv](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-qfqr-mpqv-rhrv) · [GitHub PR #61](https://github.com/QWED-AI/qwed-ucp/pull/61) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
+
+> A release with breaking changes to `AttestationGuard`. A token now attests a checkout that the guard verified itself, and `verify_attestation` accepts only tokens that say so. 0.4.0 refuses tokens issued by 0.3.0.
+
+### Security fix
+
+- **`AttestationGuard` signed failed checkouts, and `verify_attestation` returned `verified=True` for them** ([GHSA-qfqr-mpqv-rhrv](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-qfqr-mpqv-rhrv), high). The advisory lists 0.3.0, the first release with `AttestationGuard`, as affected. A service that accepted a checkout when `verify_attestation(...).verified` was true accepted checkouts that had failed verification.
+
+### What changed
+
+- **`sign_checkout` verifies the checkout itself.** It runs `UCPVerifier`, or the verifier passed as the new `AttestationGuard(verifier=...)` argument, on one JSON snapshot of the checkout, and signs only when the result has status `VERIFIED`. A checkout that does not verify, a verifier that raises, a checkout that is not plain JSON, or a `verification_result` not marked verified gets `verified=False` and no token. A caller's `verification_result` can stop the signing but never allow it, and the `guards_passed` argument is ignored.
+- **Tokens carry `status: "VERIFIED"`.** `verify_attestation` returns `verified=True` only when the token's `verified` claim is the JSON value `true` and its `status` is `"VERIFIED"`. Other tokens return `verified=False` with the error `Attestation does not attest a verified checkout` and are not consumed. `verify_attestation` also requires the `qwed-ucp-attestation` issuer and the `exp`, `iat`, `iss` and `jti` claims.
+- **`expected_checkout`.** `verify_attestation(expected_checkout=...)` requires the token to hash exactly that checkout, or returns `verified=False` with `Invalid attestation context: checkout binding mismatch`.
+- **`create_receipt` records the guard's verdict.** The receipt's `verified` is `true` only when the guard's verifier verifies the checkout and a `verification_result` passed in is marked verified.
+
+<Warning>
+**Upgrading from 0.3.0.**
+
+- **Signing.** Before: `sign_checkout` signed any verification result, failed ones included, and returned `verified=True`. After: it returns `verified=False` and no token for a checkout that does not verify. Check `verified` before using `token`, and pass checkouts as plain JSON values.
+- **Verifying.** Before: `verify_attestation` returned `verified=True` for any validly signed, context-bound token that was not consumed, whatever its `verified` claim. After: it also requires `verified: true` and `status: "VERIFIED"` in the token. Pass `expected_checkout` with the checkout the service is about to act on.
+- **Tokens from 0.3.0.** They have no `status` claim and 0.4.0 refuses them. Upgrade signers and verifiers together.
+- **Receipts.** Before: `create_receipt` copied `verified` from the `verification_result` passed in. After: it is the guard's own verdict on the checkout.
+</Warning>
+
+See [Attestation guard](/ucp/guards#10-attestation-guard).
 
 ---
 
