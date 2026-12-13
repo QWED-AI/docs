@@ -5,7 +5,24 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [QWEDLocal cache bound to its environment](#qwed-verification-—-qwedlocal-binds-what-it-caches-to-the-environment-that-computed-it) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED Verification — QWEDLocal binds what it caches to the environment that computed it
+
+**Unreleased** · [GitHub PR #793](https://github.com/QWED-AI/qwed-verification/pull/793) · [Issue #782](https://github.com/QWED-AI/qwed-verification/issues/782)
+
+> `QWEDLocal` found a cached answer by the exact query, the provider, the model (for maths and logic) and a cache policy version that maintainers bumped by hand. A release that tightened `CodeVerifier` without the bump could have answered `SAFE` from the cache for up to 24 hours, and v16.0.0 returned a `proof_ref` that v15.0.1 had cached, in the earlier encoding. The qwed-verification changelog calls this hardening and notes that no supported release served a stale verdict.
+
+### What changed
+
+- **The cache key holds the environment.** The cache key of `verify_math`, `verify_logic` and `verify_code` now also holds the Python version, implementation and platform, the installed `qwed_sdk` and `qwed_new` versions, and the engine's library (SymPy for `verify_math`, Z3 for `verify_logic`). A change to any of them is a cache miss, so after an upgrade or a downgrade `QWEDLocal` reads nothing it cached before.
+- **No version, no cache.** When `QWEDLocal` cannot read one of those versions, it computes the answer and does not cache it.
+- **`proof_encoding` in code evidence.** `verify_code`'s `evidence` now has `proof_encoding`, which says how its `proof_ref` was computed.
+- **Unchanged.** The public API is the same, and the exact-query binding from v13.0.2 still applies. Every answer cached before this change is a miss once.
+
+See [QWEDLocal](/advanced/qwed-local).
 
 ---
 

@@ -170,7 +170,7 @@ print(result.evidence["admission"])   # "BLOCKED"
 print(result.evidence["issues"])      # CodeVerifier issues, e.g. process_execution
 ```
 
-`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, and `proof_ref`.
+`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, `proof_ref`, and `proof_encoding`. In releases after v16.0.0, `proof_encoding` says how the `proof_ref` was computed: `"canonical-json-1"`, or `None` for the earlier encoding. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
 
 From v9.1.0, `CodeVerifier` admits Python code only when the modules and module names it uses, its builtins, and its special attributes are on QWED's lists. `QWEDLocal` uses the default lists with no trusted modules, so code that imports a third-party module such as `numpy` is not admitted. See [Only listed modules, builtins and attributes are admitted](/engines/code#only-listed-modules-builtins-and-attributes-are-admitted). `QWEDLocal` does not serve code results it cached before v9.1.0.
 
@@ -198,6 +198,14 @@ result = client.verify_math("2+2")
 # -> ⚡ Cache HIT (saved API call!)
 # -> Returns instantly!
 ```
+
+**What a cached answer is bound to:** `QWEDLocal` reads a cached answer only for the exact query and provider, under the same cache policy. For `verify_math` and `verify_logic`, the model must match too. In releases after v16.0.0, the cache key of `verify_math`, `verify_logic` and `verify_code` also holds:
+
+- The Python version, implementation and platform
+- The installed `qwed_sdk` and `qwed_new` versions
+- The engine's library version: SymPy for `verify_math`, Z3 for `verify_logic`
+
+A change to any of these is a cache miss. After you upgrade or downgrade QWED, Python or the engine's library, `QWEDLocal` reads nothing it cached before and computes the answer again. When `QWEDLocal` cannot read one of these versions, it computes the answer and does not cache it.
 
 **Cache stats:**
 
