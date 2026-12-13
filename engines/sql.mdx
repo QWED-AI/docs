@@ -31,6 +31,7 @@ Verification is static AST analysis (SQLGlot). The engine never connects to a da
 | Malicious query | `VERIFIED` (as-malicious) | `is_valid: false`, `malicious_classification: true` | Present |
 | Table outside `schema_ddl` | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.schema_violation"` | `null` |
 | Function or operator not known to stay inside the database | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.unknown_function"` | `null` |
+| `dialect` that is not a known dialect's name (releases after v16.0.0) | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.unsupported_dialect"` | `null` |
 | Query past a size bound (from v15.0.1) | `BLOCKED` | `is_valid: false`, `constraint_id: "sql_verifier.query_too_large"` | `null` |
 | Complexity limit exceeded | `BLOCKED` | `constraint_id: "sql_verifier.complexity_limit_exceeded"` | `null` |
 | DDL schema parse failure | `BLOCKED` | `constraint_id: "sql_verifier.schema_parse_error"` | `null` |
@@ -358,5 +359,32 @@ A resource-limit violation is a `CRITICAL` admission failure but not evidence of
 - BigQuery
 
 ```python
-result = client.verify_sql(query, schema, dialect="postgresql")
+result = client.verify_sql(query, schema, dialect="postgres")
 ```
+
+### The verdict holds for one dialect
+
+A SQL verdict holds only for the dialect the engine read the query in. The same text can mean something else in another dialect: `||` joins text in SQLite and PostgreSQL, and is `OR` in MySQL. QWED does not check which dialect your database speaks, so pass your database's dialect in `dialect`.
+
+In releases after v16.0.0, every SQL entry point reads `dialect` the same way:
+
+- **Names.** `dialect` is a dialect name that `sqlglot` knows, such as `sqlite`, `postgres` or `mysql`. The engine reads it in any ASCII case, with ASCII whitespace (space, tab, line feed, carriage return, form feed, vertical tab) around it, and reads `postgresql` as `postgres`.
+- **Refusals.** The engine refuses a `dialect` that is `null`, empty, not a string, or not a name `sqlglot` knows. It also refuses a name with a character outside ASCII (such as `ѕqlite` with a Cyrillic `ѕ`), a no-break or zero-width space beside it, or settings after it (`"mysql, normalization_strategy = lowercase"`). It never reads a refused value as another dialect.
+- **Evidence.** The engine analyses the query under the one resolved name, and that name enters the evidence. `developer_fields.dialect` holds it in every SQL answer. Two spellings of one dialect, such as `" SQLite "` and `"sqlite"`, give the same `proof_ref`.
+
+Where the dialect is refused:
+
+| Entry point | Result |
+| ----------- | ------ |
+| `POST /verify/sql` | HTTP `400` |
+| SQL item in `POST /verify/batch` | The item fails with no verdict |
+| `/verification-context/from-diagnostic` | The server does not run the engine: `reverification.outcome` is `inputs_invalid` and the document is `BLOCKED` · `DENY` |
+| `SQLVerifier.verify_sql` | `BLOCKED` with `constraint_id: "sql_verifier.unsupported_dialect"` |
+| `SQLVerifier.verify_batch` | `BLOCKED`, with `results` and `summary` as usual and each result `BLOCKED` with `sql_verifier.unsupported_dialect` |
+| [`SQLGuard.verify_query`](/sdks/guards#sqlguard) | `verified: false` with `risk: "UNSUPPORTED_DIALECT"` |
+
+When a request to `/verify/sql` or a batch SQL item has no `dialect` key, the server still verifies the query as SQLite. In releases after v16.0.0, the answer then has a `warnings` entry with `code: "sql.dialect_omitted"`, which says the verdict holds for SQLite only. The qwed-verification changelog says a later major release will require `dialect`. `SQLVerifier` and `SQLGuard` default to `postgres` when you call them without a dialect.
+
+<Warning>
+A `proof_ref` for a query verified with whitespace around the dialect name, such as `" sqlite"` or `"sqlite "`, changes in releases after v16.0.0: it is now the `proof_ref` that `"sqlite"` gives. `/verification-context/from-diagnostic` reports a token issued for such a spelling as `not_reproduced`. A `proof_ref` for a dialect given by its exact name, or not given, is unchanged.
+</Warning>

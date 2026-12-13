@@ -5,7 +5,38 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [SQL refuses unknown, null and empty dialects](#qwed-verification-—-sql-refuses-unknown-null-and-empty-dialects) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED Verification — SQL refuses unknown, null and empty dialects
+
+**Unreleased** · [GitHub PR #791](https://github.com/QWED-AI/qwed-verification/pull/791) · [Issue #556](https://github.com/QWED-AI/qwed-verification/issues/556)
+
+> A SQL verdict holds for one dialect, and the dialect is in the evidence. A `dialect` of `null` or `""` was read as sqlglot's generic dialect, which is no database's, and the verdict did not say so. Every SQL entry point now reads the dialect the same way, refuses what is not a known dialect's name, and names the dialect it used.
+
+### What changed
+
+- **Refused dialects.** `/verify/sql` answers `400` for a `dialect` that is `null`, empty, not a string or not a name sqlglot knows. A `/verify/batch` SQL item with such a dialect fails with no verdict, and `/verification-context/from-diagnostic` does not run the engine (`inputs_invalid`, `BLOCKED` · `DENY`). `SQLVerifier.verify_sql` returns `BLOCKED` with the new `sql_verifier.unsupported_dialect`, `SQLVerifier.verify_batch` is `BLOCKED` with `results` and `summary` and that constraint on each result, and `SQLGuard.verify_query` refuses with `UNSUPPORTED_DIALECT`.
+- **Plain ASCII names.** QWED refuses a name with a no-break or zero-width space beside it, a letter from another script (`ѕqlite` with a Cyrillic `ѕ`), or settings after it (`"mysql, normalization_strategy = lowercase"`).
+- **Case, whitespace and `postgresql`.** QWED reads a known name in any ASCII case, with ASCII whitespace around it, and reads `postgresql` as `postgres`.
+- **The dialect in every answer.** Every SQL answer has the dialect used in `developer_fields.dialect`.
+- **Omitted dialect.** Without a `dialect` key, `/verify/sql` and batch SQL items still verify the query as SQLite, and the answer has a `warnings` entry with the code `sql.dialect_omitted`. The qwed-verification changelog says a later major release will require `dialect`. `QWEDClient.verify_sql` sends `"sqlite"` unless told otherwise, so it gets no warning. `SQLVerifier` and `SQLGuard` still default to `postgres`.
+- **Batch reruns.** A batch item run again no longer keeps its earlier result when the new attempt fails, or its earlier error when the new attempt completes.
+
+<Warning>
+**Dialect names the server reads differently.** Before: `/verify/sql` read a `dialect` of `null` or `""` as sqlglot's generic dialect, and refused `SQLITE`, `MySQL` and `postgresql` as unknown names. After: the server answers `400` for `null` and `""`, and reads `SQLITE`, `MySQL` and `postgresql` as `sqlite`, `mysql` and `postgres`. Send the dialect your database speaks.
+</Warning>
+
+<Warning>
+**TypeScript SDK, CrewAI and LangChain defaults.** Before: the TypeScript SDK's `verifySQL` sent `'postgresql'` for a dialect that was missing or empty, a name the server refused, so every such call was `BLOCKED`. `QWEDSQLTool(dialect="")` and `QWEDVerificationCallback(sql_dialect="")` replaced an empty dialect with `"sqlite"`. After: `verifySQL` sends `'postgres'` when no dialect is given and sends an empty dialect as it is, and the CrewAI tool and LangChain callback send an empty dialect as it is. The server refuses an empty dialect. A released TypeScript SDK still sends `'postgresql'` for a missing or empty dialect, and a server with this change verifies it as PostgreSQL.
+</Warning>
+
+<Warning>
+**`proof_ref` for a dialect with whitespace around it.** The evidence holds the one resolved name. A query verified with `" sqlite"`, `"sqlite "` or another spelling with whitespace around it has a new `proof_ref`, the one `"sqlite"` gives, and `from-diagnostic` reports a token issued for such a spelling as `not_reproduced`. `SQLVerifier.verify_batch` is the same. A `proof_ref` for a dialect given by its exact name, or not given, is unchanged.
+</Warning>
+
+See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
 
 ---
 

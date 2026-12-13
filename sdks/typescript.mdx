@@ -183,16 +183,21 @@ console.log(result.status);                // 'UNVERIFIABLE'
 console.log(result.deterministic_verdict); // 'SUPPORTED'
 ```
 
-### verifySQL(query, schema)
+### verifySQL(query, schema, options)
 
-Validate SQL queries against a schema.
+Validate SQL queries against a schema, read in one dialect.
 
 ```typescript
 const result = await client.verifySQL(
   'SELECT * FROM users WHERE id = 1',
-  'CREATE TABLE users (id INT, name TEXT)'
+  'CREATE TABLE users (id INT, name TEXT)',
+  { dialect: 'postgres' }
 );
 ```
+
+The verdict holds for the dialect you pass and no other, so pass the dialect your database speaks in `options.dialect`. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
+
+In releases after v16.0.0, `verifySQL` sends `'postgres'` when you give no dialect, so the verdict is for PostgreSQL only. It sends an empty dialect as it is, and the server refuses it with HTTP `400`. Every TypeScript SDK release from the first one to 16.0.0 sends `'postgresql'` for a dialect that is missing or empty. A server from releases after v16.0.0 reads `'postgresql'` as `'postgres'` and verifies the query as PostgreSQL.
 
 ### verifyProcess(reasoningTrace, options)
 
