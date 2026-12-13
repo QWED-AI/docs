@@ -114,7 +114,7 @@ pip install qwed-ucp
 ### Node.js (npm)
 
 ```bash
-npm install qwed-ucp-middleware
+npm install qwed-ucp
 ```
 
 ---
@@ -132,6 +132,8 @@ verifier = UCPVerifier()
 result = verifier.verify_checkout({
     "currency": "USD",
     "status": "ready_for_complete",
+    "discount_code": "SAVE10",   # a discount needs its basis
+    "tax_rate": 0.0825,          # so does tax
     "line_items": [
         {"id": "roses", "quantity": 2, "item": {"price": 35.00}},
         {"id": "vase", "quantity": 1, "item": {"price": 15.00}}
@@ -139,8 +141,8 @@ result = verifier.verify_checkout({
     "totals": [
         {"type": "subtotal", "amount": 85.00},  # 2×35 + 1×15 = 85 ✓
         {"type": "discount", "amount": 8.50},   # 10% off
-        {"type": "tax", "amount": 6.29},        # 8.2% tax on $76.50
-        {"type": "total", "amount": 82.79}      # 85 - 8.50 + 6.29 = 82.79 ✓
+        {"type": "tax", "amount": 6.31},        # 8.25% of $76.50, rounded half up
+        {"type": "total", "amount": 82.81}      # 85 - 8.50 + 6.31 = 82.81 ✓
     ]
 })
 
@@ -148,13 +150,13 @@ if result.verified:
     print("✅ Checkout verified! Safe to proceed to payment.")
 else:
     print(f"❌ Verification failed: {result.error}")
-    print(f"   Guard: {result.failed_guard}")
+    print(f"   Guards: {[g.guard_name for g in result.guards if not g.verified]}")
 ```
 
 ### Middleware integration (FastAPI)
 
 ```python
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from qwed_ucp.middleware.fastapi import QWEDUCPMiddleware
 
 app = FastAPI()
@@ -163,7 +165,7 @@ app = FastAPI()
 app.add_middleware(QWEDUCPMiddleware)
 
 @app.post("/checkout")
-async def checkout(request: CheckoutRequest):
+async def checkout(request: Request):
     # If we get here, QWED-UCP already verified the math!
     return {"status": "completed", "order_id": "ORD-123"}
 ```
@@ -172,9 +174,10 @@ async def checkout(request: CheckoutRequest):
 
 ```javascript
 const express = require('express');
-const { createQWEDUCPMiddleware } = require('qwed-ucp-middleware');
+const { createQWEDUCPMiddleware } = require('qwed-ucp');
 
 const app = express();
+app.use(express.json());
 
 // Add QWED-UCP middleware
 app.use('/checkout', createQWEDUCPMiddleware());
@@ -222,7 +225,6 @@ jobs:
 |-------|-------------|---------|
 | `log_path` | Path to transaction JSON logs | `./logs/` |
 | `strict_mode` | Fail on any violation | `true` |
-| `tolerance` | Rounding tolerance (cents) | `0.01` |
 
 ### What gets audited
 
@@ -276,21 +278,14 @@ QWED-UCP catches these errors **before they become expensive problems**.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `QWED_UCP_STRICT` | Fail on any schema mismatch | `true` |
-| `QWED_UCP_LOG_LEVEL` | Logging level | `INFO` |
-| `QWED_UCP_TOLERANCE` | Tolerance for rounding (cents) | `0.01` |
+| `QWED_ATTESTATION_SECRET` | Signing key for `AttestationGuard` when you pass no `secret_key` | none: without a key, the guard raises `ValueError` unless you pass `allow_insecure=True` or set `QWED_DEV_MODE=1` |
+| `QWED_DEV_MODE` | Set to `1` to let `AttestationGuard` generate a random key when no key is set. For development only | unset |
 
-### Custom guard configuration
+### Precision
 
-```python
-from qwed_ucp import UCPVerifier, MoneyGuard
+There is no rounding tolerance to configure. The money guards check every amount in the checkout currency's ISO 4217 minor units (JPY 0, USD 2, KWD 3), never round a claimed amount, and require the claimed total to equal its parts exactly. See [Currency precision](/ucp/guards#currency-precision).
 
-# Custom tolerance for floating-point errors
-verifier = UCPVerifier(
-    money_guard=MoneyGuard(tolerance=0.02),  # $0.02 tolerance
-    strict_mode=False  # Allow minor schema violations
-)
-```
+`UCPVerifier(strict_mode=...)` is kept for compatibility only: `verify_checkout` always requires every guard to pass, whatever its value.
 
 ---
 
@@ -308,5 +303,5 @@ verifier = UCPVerifier(
 
 - **GitHub:** [QWED-AI/qwed-ucp](https://github.com/QWED-AI/qwed-ucp)
 - **PyPI:** [qwed-ucp](https://pypi.org/project/qwed-ucp/)
-- **npm:** [qwed-ucp-middleware](https://www.npmjs.com/package/qwed-ucp-middleware)
+- **npm:** [qwed-ucp](https://www.npmjs.com/package/qwed-ucp)
 - **UCP Protocol:** [developers.google.com/commerce/ucp](https://developers.google.com/commerce/ucp)

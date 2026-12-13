@@ -105,6 +105,35 @@ Make sure `express.json()` is registered before `createQWEDUCPMiddleware()` so t
 
 ---
 
+## What the Money guard refuses
+
+From qwed-ucp 0.5.0, every request the middleware verifies must carry its own totals. The Money guard (`verifyTotalsMath`) fails verification, and the middleware answers `422` with `code: "VERIFICATION_FAILED"`, for:
+
+- A body with no `totals` array, an empty one, or one without a `subtotal` or a `total` entry.
+- An entry that is not an object with a text `type`.
+- An entry with no `amount`, or an amount that is not a finite number or plain ASCII decimal text such as `"108.25"`. Text with spaces, `_`, hex, digits from other scripts, `Infinity` or `NaN` is refused, and so is text longer than 64 characters or with an exponent beyond ±64.
+- A type other than `subtotal`, `discount`, `fulfillment`, `tax`, `fee` and `total`. Types are compared without case, so `"Tax"` counts as `tax` and `"shipping"` is refused.
+- A type given twice, in any case.
+
+The total must equal `subtotal - discount + fulfillment + tax + fee` exactly. The guard reads each amount as its decimal digits, so `0.1 + 0.2` equals `0.3`, and there is no tolerance: a total off by `0.01` fails with `Total mismatch: calculated 108.25, declared 108.26`.
+
+```json
+{
+  "currency": "USD",
+  "totals": [
+    { "type": "subtotal", "amount": 100.00 },
+    { "type": "tax", "amount": "8.25" },
+    { "type": "total", "amount": 108.25 }
+  ]
+}
+```
+
+<Warning>
+A route whose requests carry no totals, because your server works them out, must be left out of `verifyPaths`, or the middleware refuses every request to it. The default fragments (`/checkout`, `/checkout-sessions`, `/payment`, `/cart`) match anywhere in the path, so with the defaults a request such as `POST /cart/items` that sends only an item gets `422` with `Missing 'totals' array in checkout`. Pass `verifyPaths` that name only the routes whose requests carry a full checkout.
+</Warning>
+
+---
+
 ## Error response
 
 When verification fails:
@@ -163,26 +192,9 @@ const checkouts = new Map();
 let counter = 1;
 
 app.post('/checkout-sessions', (req, res) => {
-  const { currency = 'USD', line_items = [] } = req.body;
-  
-  const subtotal = line_items.reduce((sum, item) => {
-    return sum + (item.price * (item.quantity || 1));
-  }, 0);
-  
-  const tax = Math.round(subtotal * 0.0825 * 100) / 100;
-  const total = Math.round((subtotal + tax) * 100) / 100;
-  
-  const checkout = {
-    id: `checkout_${counter++}`,
-    currency,
-    line_items,
-    totals: [
-      { type: 'subtotal', amount: subtotal },
-      { type: 'tax', amount: tax },
-      { type: 'total', amount: total }
-    ]
-  };
-  
+  // The middleware has verified req.body, totals included
+  const checkout = { id: `checkout_${counter++}`, ...req.body };
+
   checkouts.set(checkout.id, checkout);
   res.status(201).json(checkout);
 });
@@ -192,3 +204,5 @@ app.listen(8182, () => {
   console.log('✅ QWED-UCP verification ENABLED');
 });
 ```
+
+The client posts the whole checkout, with its `currency` and `totals`, to `/checkout-sessions`, and the middleware verifies it before the handler stores it. A body that only lists line items is refused. If your server works out the totals itself, leave that route out of `verifyPaths` and verify the checkout you build before you charge for it. See [What the Money guard refuses](#what-the-money-guard-refuses).
