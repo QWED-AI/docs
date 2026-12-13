@@ -66,7 +66,7 @@ Treat a missing attestation, or one that doesn't verify, as a refusal. Never act
 - When you pass `audience`, that the token was issued for that organisation. See [Audience](#audience).
 - That it attests a `VERIFIED` result.
 - That its `qwed.proof_hash` is the answer's `proof_ref`, so it's this answer's token.
-- When you pass `query`, that its `qwed.query_hash` is the SHA-256 of that statement. For a natural-language or logic answer, pass the translated expression the answer reports (`translated_expression` in its developer fields), not your question: the verdict covers that expression.
+- When you pass `query`, that its `qwed.query_hash` is the SHA-256 of that statement. For a natural-language or logic answer, pass the translated expression the answer reports (`translated_expression` in its developer fields), not your question: the verdict covers that expression. For a `/verify/batch` maths item, pass the text the engine evaluated, which the item's result gives in `developer_fields.query`. See [Batch maths items](#batch-maths-items).
 - On a route that decides an admission, that the token signs the answer's `admission`.
 
 If no cached key verifies the token, the client fetches the keys once more, at most once every 30 seconds, to pick up a rotated key. If it can't fetch them, it raises `KeysUnavailableError`, a subclass of `AttestationError`. `KeyMismatchError` means no key in the JWKS verifies the token.
@@ -119,6 +119,19 @@ client.verify_attestation(result, audience="org:42")
 The claim sits under `qwed`, not in the registered JWT `aud` claim, so a released SDK (v14.0.0 or earlier) still accepts the new tokens. The server refuses a `"1.1"` token whose `qwed.audience` is present but malformed.
 
 `POST /verification-context/from-diagnostic` reads the audience too. When the token names another organisation than the caller's, the route returns a `BLOCKED` document with `constraint_id` `verification_context.attested_for_another_audience`, before any engine runs. A token that names no audience is handled as before.
+
+### Batch maths items
+
+A `/verify/batch` maths item is evaluated without the whitespace around it, as Python's `str.strip()` removes it (spaces, tabs, line breaks and other Unicode whitespace such as U+00A0 and U+3000). Whitespace inside the text stays, and a zero-width space is not whitespace. In releases after v16.0.0, the item's token signs that evaluated text: its `qwed.query_hash` is the SHA-256 of the text without the surrounding whitespace. The item's result gives that text in `developer_fields.query`.
+
+For example, an item sent as `"  2 + 2 = 4\n"` is evaluated as `"2 + 2 = 4"`, and its token's `qwed.query_hash` is `sha256("2 + 2 = 4")`:
+
+- Pass `"2 + 2 = 4"` as `query` to `verify_attestation()` or `enforce_trust_decision()`. The item's text as you sent it does not match the token.
+- Send `"2 + 2 = 4"` as `query` to `POST /verification-context/from-diagnostic`. With the text as you sent it, the route returns a `BLOCKED` document with admission `DENY`.
+
+`POST /verify/math` gives the engine the expression as you send it, whitespace included, and signs that.
+
+From v6.0.0 to v16.0.0, a batch maths item's token signed the item's text as you sent it, with the whitespace around it, although the engine evaluated it without. For an item with whitespace around it, the `query_hash` changes in releases after v16.0.0. Its `proof_ref` does not change.
 
 ### Check a stored token at the time of its record
 
