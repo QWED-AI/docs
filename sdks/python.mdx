@@ -285,7 +285,7 @@ The server can run only the maths, code, and SQL engines again. A `VERIFIED` ans
 |--------|----------------------|
 | SQL | `schema_ddl` (required) and `dialect` (defaults to `sqlite`) |
 | Code | `language` (defaults to `python`) |
-| Maths | `context` |
+| Maths | `context`. An identity takes none: leave it out, or send `null` or `{}`. An expression without `=` takes at most `{"domain": "real"}`. See [Maths context](/engines/math#maths-context) |
 
 No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
@@ -299,7 +299,7 @@ The document records the re-run under `context.evidence.evidence.developer_field
 | `reproduced` | As above, but the token signs no `ADMIT` or the fresh result is not admitted | `VERIFIED` · `DENY` | `verification_context.reverified` |
 | `not_reproduced` | The engine reached another result or another `proof_ref` | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_not_rerunnable` | The token names an engine other than maths, code, or SQL | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
-| `inputs_invalid` | `engine_inputs` has a key the engine doesn't take, a value of the wrong type or an empty string, misses a required key, or the statement and inputs together exceed 1,000,000 characters | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `inputs_invalid` | `engine_inputs` has a key the engine doesn't take, a value of the wrong type or an empty string, misses a required key, holds a maths `context` the engine does not apply, or the statement and inputs together exceed 1,000,000 characters | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_busy` | The engine already runs four re-runs, so the server refuses this one at once | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_failed` | The engine raised an error or did not finish in time | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 
