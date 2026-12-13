@@ -30,9 +30,16 @@ result = driver.verify_cart_totals(
 # Returns: {"verified": True}
 ```
 
-### Tolerance
+### Currency precision
 
-Uses `Decimal` precision with 1 cent ($0.01) tolerance for floating-point errors.
+Every money guard checks amounts in the checkout currency's ISO 4217 minor units: 0 decimal places for JPY, 2 for USD, 3 for KWD. A checkout with no `currency` is checked at 2 decimal places. A checkout whose `currency` is not a known code returns `UNVERIFIABLE`.
+
+- **Claimed amounts are never rounded.** A claim with more decimal places than the currency allows fails. For example, a USD subtotal of `10.005` is not read as `10.01`.
+- **The total must match exactly.** Every amount in `totals` must fit the minor units, and the claimed total must equal `Subtotal - Discount + Fulfillment + Tax + Fee` exactly. There is no tolerance.
+- **Computed amounts round half up.** Tax, percentage fees, tips, discounts and refunds, conversions and line totals are computed exactly and then rounded half up to the minor units. Your own `decimal` context does not change a verdict.
+- **Amounts written as text must be plain decimal.** Strings such as `"1_000"`, `" 10"`, digits from other scripts, `NaN` and `Infinity` are refused.
+
+`MoneyGuard().verify_tax_rate(subtotal, tax_amount, expected_rate, currency="KWD")` rounds the expected tax to that currency's minor units, and to 2 decimal places when you omit `currency`.
 
 ---
 
@@ -115,8 +122,8 @@ result = guard.verify({
 
 ### Checks
 
-- Each item: `price × quantity = line_total`
-- Sum of line items = subtotal
+- Each item: `price × quantity = line_total`. A stated line total may be the exact product (`0.125`) or that product rounded half up to the currency's minor units (`0.13`).
+- Sum of line items = subtotal. The subtotal must fit the minor units and equal the sum of the rounded line totals exactly.
 - Quantities must be positive integers
 - Prices must be non-negative
 
@@ -132,7 +139,7 @@ result = guard.verify({
 from qwed_ucp.guards import DiscountGuard
 from decimal import Decimal
 
-guard = DiscountGuard()
+guard = DiscountGuard()  # 2 decimal places; DiscountGuard(currency="KWD") for 3
 result = guard.verify_percentage_discount(
     subtotal=Decimal("100.00"),
     discount_amount=Decimal("10.00"),
@@ -152,7 +159,7 @@ result = guard.verify_fixed_discount(
 ### Rules
 
 - Percentage: Must be 0-100%
-- Fixed: Cannot exceed subtotal
+- Fixed: Cannot exceed subtotal, and cannot have more decimal places than the currency allows
 - Discount must be non-negative
 
 ---
@@ -172,19 +179,41 @@ result = guard.verify({"currency": "USD"})
 
 ### Validates
 
-- 3-letter ISO 4217 codes (USD, EUR, GBP, JPY, etc.)
-- Zero-decimal currencies (JPY, KRW) have no decimals
-- Currency conversion accuracy
+- A 3-letter currency code from ISO 4217 List One, in ASCII letters. An unknown code, or a look-alike letter from another script such as Cyrillic `КWD`, returns `UNVERIFIABLE`.
+- Every amount in `totals` fits the currency's ISO 4217 minor units. The result's `details` include `minor_units`.
+- Currency conversion accuracy. `verify_conversion` rounds `amount × exchange_rate` half up to the target currency's minor units and compares the claimed amount without rounding it. An unknown target currency returns `UNVERIFIABLE`.
 
-### Zero-decimal currencies
+### Minor units
+
+| Minor units | Currencies |
+|-------------|------------|
+| 0 | BIF, CLP, DJF, GNF, ISK, JPY, KMF, KRW, PYG, RWF, UGX, UYI, VND, VUV, XAF, XOF, XPF |
+| 3 | BHD, IQD, JOD, KWD, LYD, OMR, TND |
+| 4 | CLF, UYW |
+| 2 | Every other ISO 4217 payment currency, including IDR |
+
+The money guards also accept the non-ISO codes BTC (8), ETH (18), USDT (6) and USDC (6).
 
 ```python
-# Valid - no decimals
+# Valid - JPY has no decimals
 {"currency": "JPY", "totals": [{"type": "total", "amount": 1000}]}
 
-# Invalid - JPY shouldn't have decimals
+# Invalid - JPY doesn't use decimal places
 {"currency": "JPY", "totals": [{"type": "total", "amount": 1000.50}]}
+
+# Valid - KWD has 3 decimal places
+{"currency": "KWD", "totals": [{"type": "total", "amount": 12.345}]}
 ```
+
+### Custom currencies
+
+Pass `custom_currencies` to accept codes outside the table. A mapping gives each code its minor units, and a set gives each code 2:
+
+```python
+guard = CurrencyGuard(custom_currencies={"XYZ": 3})
+```
+
+A built-in code keeps its ISO 4217 minor units. A set entry for it is ignored, and a mapping that gives it other minor units raises `ValueError`.
 
 ---
 
@@ -198,7 +227,7 @@ result = guard.verify({"currency": "USD"})
 from qwed_ucp.guards.refund import RefundGuard
 from decimal import Decimal
 
-guard = RefundGuard()
+guard = RefundGuard()  # 2 decimal places; RefundGuard(currency="KWD") for 3
 result = guard.verify_full_refund(
     original_total=Decimal("100.00"),
     refund_amount=Decimal("100.00")
@@ -236,7 +265,7 @@ result = guard.verify(checkout, refund)
 
 ### Rules
 
-- Full refund must exactly match original total
+- Full refund must exactly match original total, and cannot have more decimal places than the currency allows
 - Partial refund percentage must be 0-100%
 - Refund cannot exceed original total
 - Tax reversal must be proportional to the refund percentage
@@ -253,7 +282,7 @@ result = guard.verify(checkout, refund)
 from qwed_ucp.guards.tip import TipGuard
 from decimal import Decimal
 
-guard = TipGuard()
+guard = TipGuard()  # 2 decimal places; TipGuard(currency="KWD") for 3
 result = guard.verify_percentage_tip(
     subtotal=Decimal("50.00"),
     tip_amount=Decimal("9.00"),
@@ -287,6 +316,7 @@ result = guard.verify_tip_bounds(
 - Tip percentage must be 0-100%
 - Tip cannot be negative
 - Tip cannot exceed 100% of the base amount
+- In a bounds check, the tip cannot have more decimal places than the currency allows
 - Supports both pre-tax (subtotal) and post-tax (total) calculations
 
 ---
@@ -301,7 +331,7 @@ result = guard.verify_tip_bounds(
 from qwed_ucp.guards.fee import FeeGuard
 from decimal import Decimal
 
-guard = FeeGuard()
+guard = FeeGuard()  # 2 decimal places; FeeGuard(currency="KWD") for 3
 result = guard.verify_service_fee(
     subtotal=Decimal("100.00"),
     fee_amount=Decimal("5.00"),
@@ -338,7 +368,9 @@ result = guard.verify_platform_fee(
 - Fee percentage cannot be negative
 - Distance and rate cannot be negative
 - Platform fee cannot be negative
-- Platform fee cannot exceed the configured maximum percentage (default 30%)
+- Platform fee cannot exceed the configured maximum percentage (default 30%), and cannot have more decimal places than the currency allows
+
+The `currency` argument of `FeeGuard`, `TipGuard`, `DiscountGuard` and `RefundGuard` sets the minor units their computed amounts round to. An unknown code raises `ValueError` when you create the guard. The `verify` method of `FeeGuard`, `TipGuard` and `DiscountGuard` uses the checkout's own `currency` instead, and returns `UNVERIFIABLE` when that code is unknown.
 
 ---
 

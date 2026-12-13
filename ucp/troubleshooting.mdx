@@ -112,12 +112,9 @@ for item in checkout["line_items"]:
 
 ### "Invalid currency: JPY amounts cannot have decimals"
 
-**Cause:** Currency Guard detected invalid format
+**Cause:** An amount has more decimal places than the currency's ISO 4217 minor units allow. Currency Guard reports, for example, `JPY doesn't use decimal places, but got 1000.5` or `KWD allows 3 decimal places, but got 12.3456`.
 
-**Zero-decimal currencies:**
-- JPY (Japanese Yen)
-- KRW (Korean Won)
-- VND (Vietnamese Dong)
+**Zero-decimal currencies** include JPY, KRW and VND. **Three-decimal currencies** are BHD, IQD, JOD, KWD, LYD, OMR and TND. See [Minor units](/ucp/guards#minor-units) for the full table.
 
 **Fix:**
 ```python
@@ -126,7 +123,18 @@ for item in checkout["line_items"]:
 
 # Correct
 {"currency": "JPY", "amount": 1000}
+
+# Correct - KWD uses 3 decimal places
+{"currency": "KWD", "amount": 12.345}
 ```
+
+---
+
+### "has more decimal places than the currency allows"
+
+**Cause:** The money guards never round a claimed amount. A claim finer than the currency's minor units fails, for example a USD subtotal of `10.005`.
+
+**Fix:** Round amounts to the currency's minor units before you send the checkout, and compute the total from the rounded parts.
 
 ---
 
