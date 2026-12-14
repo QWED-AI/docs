@@ -363,6 +363,10 @@ result = client.verify("2+2")
 # No colored output, just results
 ```
 
+`QWED_QUIET` does not hide every line: the missing SymPy or Z3 warnings, the Privacy Shield notice and the GitHub message do not check it.
+
+In releases after v16.0.0, a status line never makes a `verify_*` call raise. When standard output cannot encode a line, such as its emoji on a redirected Windows stream that uses cp1252, `QWEDLocal` writes the line again with those characters replaced. When the stream cannot be written at all, such as a closed pipe, `QWEDLocal` drops the line and logs a debug message on the `qwed_sdk.qwed_local` logger. Either way, the call returns its result.
+
 ---
 
 ## Examples
