@@ -5,13 +5,38 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [QWED-UCP ISO 4217 minor units](#qwed-ucp-—-money-guards-use-iso-4217-minor-units-and-never-round-a-claimed-amount) · [QWED-UCP middleware gate and fail-open](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) · [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [QWED-UCP v0.5.0 Express Money guard](#qwed-ucp-v0-5-0-—-the-express-money-guard-fails-closed) · [QWED-UCP ISO 4217 minor units](#qwed-ucp-—-money-guards-use-iso-4217-minor-units-and-never-round-a-claimed-amount) · [QWED-UCP middleware gate and fail-open](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) · [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED-UCP v0.5.0 — The Express Money guard fails closed
+
+**v0.5.0** · [GHSA-mccg-p55f-q8fp](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-mccg-p55f-q8fp) · [GitHub PR #68](https://github.com/QWED-AI/qwed-ucp/pull/68)
+
+> qwed-ucp 0.5.0 fixes a moderate advisory in the Express middleware's Money guard, which passed checkouts with no totals or no usable total. The release also ships the [ISO 4217 minor units](#qwed-ucp-—-money-guards-use-iso-4217-minor-units-and-never-round-a-claimed-amount), the [middleware gate and fail-open acknowledgment](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) and the [consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) below.
+
+### Security fix
+
+- **The Express Money guard passed a checkout whose total was missing, zero or not a number, or whose `totals` were empty** ([GHSA-mccg-p55f-q8fp](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-mccg-p55f-q8fp), moderate). The advisory lists npm `qwed-ucp` up to and including 0.4.0 as affected. It notes that npm has only 0.1.0, which fails to load, so the affected code was reached by installing the middleware from source.
+
+### What changed
+
+- **The Express Money guard refuses incomplete totals.** It refuses `totals` that are missing, not an array or empty, an entry that is not an object with a text `type`, a type other than `subtotal`, `discount`, `fulfillment`, `tax`, `fee` and `total` (compared without case), a type given twice, and a missing `subtotal` or `total`.
+- **Amounts must be plain decimal.** An amount must be a finite number or plain ASCII decimal text: no spaces, `_`, hex, digits from other scripts, `Infinity` or `NaN`. Text longer than 64 characters, or with an exponent beyond ±64, is refused.
+- **Exact totals.** The guard checks `total = subtotal - discount + fulfillment + tax + fee` exactly, with no tolerance.
+- **Safe error text.** The unsupported-type error quotes the type cut at 40 characters, written as printable ASCII, because the error goes into the `X-QWED-Error` header.
+
+<Warning>
+**Express checkouts without totals are refused** ([GHSA-mccg-p55f-q8fp](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-mccg-p55f-q8fp)). Before: from v0.1.0 to v0.4.0, the Express Money guard returned verified when `totals` was empty, read a missing entry or an amount `parseFloat` could not parse as 0, skipped the check when `total` was 0, and otherwise compared with a 0.01 tolerance. After: each of those checkouts gets a 422 `VERIFICATION_FAILED` response, and a total that differs from its parts by any amount fails. A route in `verifyPaths` whose requests carry no totals (because the server works them out) is now refused: take it out of `verifyPaths`, or send the totals.
+</Warning>
+
+See [What the Money guard refuses](/ucp/middleware-express#what-the-money-guard-refuses).
 
 ---
 
 ## QWED-UCP — Money guards use ISO 4217 minor units and never round a claimed amount
 
-**Unreleased** · [GitHub PR #67](https://github.com/QWED-AI/qwed-ucp/pull/67) · [Issue #50](https://github.com/QWED-AI/qwed-ucp/issues/50)
+**v0.5.0** · [GitHub PR #68](https://github.com/QWED-AI/qwed-ucp/pull/68) · [GitHub PR #67](https://github.com/QWED-AI/qwed-ucp/pull/67) · [Issue #50](https://github.com/QWED-AI/qwed-ucp/issues/50)
 
 > The money guards rounded to 2 decimal places whatever the currency, rounded claimed amounts before comparing them, and some rounded in the caller's `decimal` context. Every money guard now uses each currency's ISO 4217 minor units, rounds computed amounts one way, and compares claims as given.
 
@@ -39,7 +64,7 @@ See [Currency precision](/ucp/guards#currency-precision) and [Minor units](/ucp/
 
 ## QWED-UCP — The FastAPI and Express middleware verify the full path without case, and fail-open needs an acknowledgment
 
-**Unreleased** · [GitHub PR #65](https://github.com/QWED-AI/qwed-ucp/pull/65) · [GitHub PR #66](https://github.com/QWED-AI/qwed-ucp/pull/66) · [Issue #40](https://github.com/QWED-AI/qwed-ucp/issues/40) · [Issue #43](https://github.com/QWED-AI/qwed-ucp/issues/43) · [Issue #45](https://github.com/QWED-AI/qwed-ucp/issues/45)
+**v0.5.0** · [GitHub PR #68](https://github.com/QWED-AI/qwed-ucp/pull/68) · [GitHub PR #65](https://github.com/QWED-AI/qwed-ucp/pull/65) · [GitHub PR #66](https://github.com/QWED-AI/qwed-ucp/pull/66) · [Issue #40](https://github.com/QWED-AI/qwed-ucp/issues/40) · [Issue #43](https://github.com/QWED-AI/qwed-ucp/issues/43) · [Issue #45](https://github.com/QWED-AI/qwed-ucp/issues/45)
 
 > `QWEDUCPMiddleware` decided what to verify from the rebuilt `request.url.path`, with a case-sensitive match. Requests such as `POST /CHECKOUT` or `POST /tenantA%23/checkout` reached the checkout handler with no guard run. The Express middleware matched case-sensitively on `req.path`, which Express makes relative to the mount prefix, so `app.use('/checkout', createQWEDUCPMiddleware())` and `POST /CHECKOUT` skipped verification too. Both middleware now check every spelling of the full path, without case, and fail-open mode must be acknowledged.
 
@@ -73,7 +98,7 @@ See the [FastAPI middleware](/ucp/middleware-fastapi#which-requests-are-verified
 
 ## QWED-UCP — Attestation tokens verify once across workers that share a registry
 
-**Unreleased** · [GitHub PR #64](https://github.com/QWED-AI/qwed-ucp/pull/64) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
+**v0.5.0** · [GitHub PR #68](https://github.com/QWED-AI/qwed-ucp/pull/68) · [GitHub PR #64](https://github.com/QWED-AI/qwed-ucp/pull/64) · [Issue #41](https://github.com/QWED-AI/qwed-ucp/issues/41)
 
 > `AttestationGuard` kept consumed token IDs in a set of its own. A token consumed on one worker still verified on another worker with the same key, and the set never dropped an ID. The guard now takes a consume-once registry that workers can share, and the default registry drops IDs after their tokens expire and holds a bounded number.
 

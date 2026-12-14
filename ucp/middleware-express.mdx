@@ -145,6 +145,39 @@ When verification fails:
 
 ---
 
+## What the Money guard refuses
+
+A checked request must carry its totals. From qwed-ucp 0.5.0, the Money guard refuses:
+
+- `totals` that are missing, not an array, or empty
+- An entry that is not an object with a text `type`
+- A type other than `subtotal`, `discount`, `fulfillment`, `tax`, `fee` and `total` (compared without case), or a type given twice
+- An amount that is neither a finite number nor plain ASCII decimal text: no spaces, `_`, hex, digits from other scripts, `Infinity` or `NaN`. Text longer than 64 characters, or with an exponent beyond ±64, is also refused
+- A missing `subtotal` or `total`
+
+The guard then checks `total = subtotal - discount + fulfillment + tax + fee` exactly, with no tolerance. A refused checkout gets the 422 `VERIFICATION_FAILED` response above, with `X-QWED-Verified: false`. When the Money guard reports the first failure, its message is also in `X-QWED-Error`. An unsupported-type error quotes the type cut at 40 characters, written as printable ASCII.
+
+```javascript
+const { verifyCheckoutLocally } = require('./qwed-ucp-middleware');
+
+const result = verifyCheckoutLocally({
+  currency: 'USD',
+  totals: [
+    { type: 'subtotal', amount: 100.00 },
+    { type: 'tax', amount: 8.25 },
+    { type: 'total', amount: 108.25 }
+  ]
+});
+
+console.log(result.verified); // true
+```
+
+<Warning>
+A route in `verifyPaths` whose requests carry no totals, because your server works them out, is refused on every request. Take it out of `verifyPaths`, or send the totals. Before 0.5.0, the Money guard passed such requests ([GHSA-mccg-p55f-q8fp](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-mccg-p55f-q8fp)).
+</Warning>
+
+---
+
 ## Fail-open mode
 
 `blockOnFailure: false` lets a checkout that fails verification reach your handler. You must also pass `acknowledgeFailOpen: true`, or `createQWEDUCPMiddleware` throws an `Error` when you call it:

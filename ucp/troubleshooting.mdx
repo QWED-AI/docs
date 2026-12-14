@@ -200,6 +200,14 @@ See [Fail-open mode](/ucp/middleware-fastapi#fail-open-mode).
 
 ---
 
+### Express middleware refuses every request to a route with `Missing 'totals' array in checkout`
+
+**Cause:** From qwed-ucp 0.5.0, the Express Money guard refuses a checked request whose body carries no `totals`, or no `subtotal` or `total` entry. A route whose server works the totals out itself now fails on every request.
+
+**Fix:** Take the route out of `verifyPaths`, or send `totals` with a `subtotal` and a `total`. See [What the Money guard refuses](/ucp/middleware-express#what-the-money-guard-refuses).
+
+---
+
 ### Express middleware throws `Error` or `TypeError` at startup
 
 **Cause:** `createQWEDUCPMiddleware` checks its options when you call it:
