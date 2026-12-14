@@ -127,6 +127,34 @@ try {
 }
 ```
 
+## Resolve a Verification Context document
+
+In releases after v16.0.0, the SDK rebuilds the two commitments a [Verification Context document](/specs/verification-context) carries, from the document's JSON text. Pass the text exactly as you received it, not a parsed object. The SDK reads it with its canonical reader, not `JSON.parse`.
+
+| Export | Description |
+|--------|-------------|
+| `computeDocumentProofRef(text)` | Resolves to the SHA-256 of the canonical encoding of `{"formal_statement": object.formal_statement, "context": context}`, without the stored `context.evidence.proof_ref` |
+| `computeDocumentHash(text)` | Resolves to the SHA-256 of the canonical encoding of the whole document without its top-level `attestation`. This is the `document_hash` a v1.1 attestation signs |
+| `resolveDocumentProofRef(text)` | Resolves to `true` only when `verdict` is `VERIFIED` and the stored `proof_ref` is a string equal to the computed one |
+| `DocumentError` | The first two functions throw it. Its `reason` is a canonical encoding refusal, `not_an_object` or `missing_bound_field` |
+
+```typescript
+import { computeDocumentHash, resolveDocumentProofRef } from '@qwed-ai/sdk';
+
+const documentText = await response.text(); // the document as received, not parsed
+
+if (!(await resolveDocumentProofRef(documentText))) {
+  throw new Error('the Verification Context document does not resolve');
+}
+const documentHash = await computeDocumentHash(documentText);
+```
+
+`resolveDocumentProofRef` returns `false` for text it can't read or a document missing a bound field. All three functions hash with Web Crypto. Where the runtime has none, such as a browser page served over plain `http://` from a host other than localhost, they reject with the runtime's error, `resolveDocumentProofRef` included.
+
+<Warning>
+Resolving shows that the document is whole, not who issued it. Anyone can compute a `proof_ref` and a document hash. This SDK doesn't check a document's attestation, and it doesn't validate the document against the spec's JSON Schema. Until it does, have the server check the document with [`POST /verification-context/resolve`](/api/endpoints#verification-context-endpoints), or use the Python SDK, whose `verify_document_attestation()` checks the attestation.
+</Warning>
+
 ## Verification methods
 
 Every method returns a promise that rejects with a `QWEDError` on a network error or a non-2xx response. The short examples below leave that out; wrap your calls as the examples above and [Error handling](#error-handling) show, and treat a rejected call as not admitted.
