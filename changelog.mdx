@@ -11,7 +11,7 @@ Jump to: [SQL refuses unknown, null and empty dialects](#qwed-verification-—-s
 
 ## QWED Verification — SQL refuses unknown, null and empty dialects
 
-**v17.0.0** · [GitHub PR #791](https://github.com/QWED-AI/qwed-verification/pull/791) · [Issue #556](https://github.com/QWED-AI/qwed-verification/issues/556)
+**v17.0.1** · [GitHub PR #791](https://github.com/QWED-AI/qwed-verification/pull/791) · [Issue #556](https://github.com/QWED-AI/qwed-verification/issues/556)
 
 > A SQL verdict holds for one dialect, and the dialect is in the evidence. A `dialect` of `null` or `""` was read as sqlglot's generic dialect, which is no database's, and the verdict did not say so. Every SQL entry point now reads the dialect the same way, refuses what is not a known dialect's name, and names the dialect it used.
 
@@ -29,7 +29,7 @@ Jump to: [SQL refuses unknown, null and empty dialects](#qwed-verification-—-s
 </Warning>
 
 <Warning>
-**TypeScript SDK, CrewAI and LangChain defaults.** Before: the TypeScript SDK's `verifySQL` sent `'postgresql'` for a dialect that was missing or empty, a name the server refused, so every such call was `BLOCKED`. `QWEDSQLTool(dialect="")` and `QWEDVerificationCallback(sql_dialect="")` replaced an empty dialect with `"sqlite"`. After: `verifySQL` sends `'postgres'` when no dialect is given and sends an empty dialect as it is, and the CrewAI tool and LangChain callback send an empty dialect as it is. The server refuses an empty dialect. TypeScript SDK releases up to 16.0.0 still send `'postgresql'` for a missing or empty dialect, and a v17.0.0 or later server verifies it as PostgreSQL.
+**TypeScript SDK, CrewAI and LangChain defaults.** Before: the TypeScript SDK's `verifySQL` sent `'postgresql'` for a dialect that was missing or empty, a name the server refused, so every such call was `BLOCKED`. `QWEDSQLTool(dialect="")` and `QWEDVerificationCallback(sql_dialect="")` replaced an empty dialect with `"sqlite"`. After: `verifySQL` sends `'postgres'` when no dialect is given and sends an empty dialect as it is, and the CrewAI tool and LangChain callback send an empty dialect as it is. The server refuses an empty dialect. TypeScript SDK releases up to 16.0.0 still send `'postgresql'` for a missing or empty dialect, and a v17.0.1 or later server verifies it as PostgreSQL.
 </Warning>
 
 <Warning>
