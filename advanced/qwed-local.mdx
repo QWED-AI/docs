@@ -170,7 +170,7 @@ print(result.evidence["admission"])   # "BLOCKED"
 print(result.evidence["issues"])      # CodeVerifier issues, e.g. process_execution
 ```
 
-`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, and `proof_ref`.
+`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, `proof_ref`, and `proof_encoding`. From v17.0.1, `proof_encoding` says how the `proof_ref` was computed: `"canonical-json-1"`, or `None` for the earlier encoding. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
 
 From v9.1.0, `CodeVerifier` admits Python code only when the modules and module names it uses, its builtins, and its special attributes are on QWED's lists. `QWEDLocal` uses the default lists with no trusted modules, so code that imports a third-party module such as `numpy` is not admitted. See [Only listed modules, builtins and attributes are admitted](/engines/code#only-listed-modules-builtins-and-attributes-are-admitted). `QWEDLocal` does not serve code results it cached before v9.1.0.
 
@@ -198,6 +198,14 @@ result = client.verify_math("2+2")
 # -> ⚡ Cache HIT (saved API call!)
 # -> Returns instantly!
 ```
+
+**What a cached answer is bound to:** `QWEDLocal` reads a cached answer only for the exact query and provider, under the same cache policy. For `verify_math` and `verify_logic`, the model must match too. From v17.0.1, the cache key of `verify_math`, `verify_logic` and `verify_code` also holds:
+
+- The Python version, implementation and platform
+- The installed `qwed_sdk` and `qwed_new` versions
+- The engine's library version: SymPy for `verify_math`, Z3 for `verify_logic`
+
+A change to any of these is a cache miss for the methods whose key holds it. After you upgrade QWED or Python, `QWEDLocal` computes every answer again. After you upgrade SymPy, it computes `verify_math` answers again, and after you upgrade Z3, `verify_logic` answers. If you go back to an environment you used before, `QWEDLocal` can read the answers it cached in that same environment until they expire. When `QWEDLocal` cannot read one of these versions, it computes the answer and does not cache it.
 
 **Cache stats:**
 
@@ -354,6 +362,10 @@ client = QWEDLocal(...)
 result = client.verify("2+2")
 # No colored output, just results
 ```
+
+`QWED_QUIET` does not hide every line: the missing SymPy or Z3 warnings, the Privacy Shield notice and the GitHub message do not check it.
+
+From v17.0.1, a status line never makes a `verify_*` call raise. When standard output cannot encode a line, such as its emoji on a redirected Windows stream that uses cp1252, `QWEDLocal` writes the line again with those characters replaced. When the stream cannot be written at all, such as a closed pipe, `QWEDLocal` drops the line and logs a debug message on the `qwed_sdk.qwed_local` logger. Either way, the call returns its result.
 
 ---
 

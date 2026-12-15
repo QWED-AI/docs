@@ -352,6 +352,8 @@ A resource-limit violation is a `CRITICAL` admission failure but not evidence of
 
 ## Supported dialects
 
+These are common choices. From v17.0.1, the engine accepts any dialect name that the installed `sqlglot` knows.
+
 - PostgreSQL
 - MySQL
 - SQLite
@@ -366,13 +368,13 @@ result = client.verify_sql(query, schema, dialect="postgres")
 
 A SQL verdict holds only for the dialect the engine read the query in. The same text can mean something else in another dialect: `||` joins text in SQLite and PostgreSQL, and is `OR` in MySQL. QWED does not check which dialect your database speaks, so pass your database's dialect in `dialect`.
 
-From v17.0.1, every SQL entry point reads `dialect` the same way:
+From v17.0.1, every entry point that takes a `dialect` reads it the same way:
 
 - **Names.** `dialect` is a dialect name that `sqlglot` knows, such as `sqlite`, `postgres` or `mysql`. The engine reads it in any ASCII case, with ASCII whitespace (space, tab, line feed, carriage return, form feed, vertical tab) around it, and reads `postgresql` as `postgres`.
 - **Refusals.** The engine refuses a `dialect` that is `null`, empty, not a string, or not a name `sqlglot` knows. It also refuses a name with a character outside ASCII (such as `ѕqlite` with a Cyrillic `ѕ`), a no-break or zero-width space beside it, or settings after it (`"mysql, normalization_strategy = lowercase"`). It never reads a refused value as another dialect.
 - **Evidence.** The engine analyses the query under the one resolved name, and that name enters the evidence. `developer_fields.dialect` holds it in every SQL answer. Two spellings of one dialect, such as `" SQLite "` and `"sqlite"`, give the same `proof_ref`.
 
-Where the dialect is refused:
+When QWED refuses a dialect:
 
 | Entry point | Result |
 | ----------- | ------ |
@@ -384,6 +386,8 @@ Where the dialect is refused:
 | [`SQLGuard.verify_query`](/sdks/guards#sqlguard) | `verified: false` with `risk: "UNSUPPORTED_DIALECT"` |
 
 When a request to `/verify/sql` or a batch SQL item has no `dialect` key, the server still verifies the query as SQLite. From v17.0.1, the answer then has a `warnings` entry with `code: "sql.dialect_omitted"`, which says the verdict holds for SQLite only. The qwed-verification changelog says a later major release will require `dialect`. `SQLVerifier` and `SQLGuard` default to `postgres` when you call them without a dialect.
+
+`POST /verify/code` takes no dialect. For `language: "sql"`, it reads the code as PostgreSQL and without a schema. To verify SQL for another database, send it to `POST /verify/sql` with its `dialect` and `schema_ddl`.
 
 <Warning>
 A `proof_ref` for a query verified with whitespace around the dialect name, such as `" sqlite"` or `"sqlite "`, changes in v17.0.1: it is now the `proof_ref` that `"sqlite"` gives. `/verification-context/from-diagnostic` reports a token issued for such a spelling as `not_reproduced`. A `proof_ref` for a dialect given by its exact name, or not given, is unchanged.
