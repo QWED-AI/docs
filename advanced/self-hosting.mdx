@@ -144,7 +144,7 @@ docker run -d -p 8000:8000 \
   qwedai/qwed-verification:11.0.0
 ```
 
-The server refuses to start without any of `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag above, also refuse to start without `API_KEY_SECRET`. Releases after v15.0.1 ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
+The server refuses to start without any of `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag above, also refuse to start without `API_KEY_SECRET`. v16.0.0 and later ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
 
 The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. If you keep the values in a `.env` file instead, pass it with `--env-file .env`.
 

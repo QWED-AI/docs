@@ -205,7 +205,7 @@ result = client.verify_math("2+2")
 - The installed `qwed_sdk` and `qwed_new` versions
 - The engine's library version: SymPy for `verify_math`, Z3 for `verify_logic`
 
-A change to any of these is a cache miss. After you upgrade or downgrade QWED, Python or the engine's library, `QWEDLocal` reads nothing it cached before and computes the answer again. When `QWEDLocal` cannot read one of these versions, it computes the answer and does not cache it.
+A change to any of these is a cache miss for the methods whose key holds it. After you upgrade QWED or Python, `QWEDLocal` computes every answer again. After you upgrade SymPy, it computes `verify_math` answers again, and after you upgrade Z3, `verify_logic` answers. If you go back to an environment you used before, `QWEDLocal` can read the answers it cached in that same environment until they expire. When `QWEDLocal` cannot read one of these versions, it computes the answer and does not cache it.
 
 **Cache stats:**
 
