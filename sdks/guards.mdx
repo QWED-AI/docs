@@ -692,7 +692,7 @@ Validates SQL syntax using `sqlglot` and enforces read-only mutation policies. `
 - Calls to dangerous file, extension, network, and command functions, such as `load_extension()`, `pg_read_file()`, and `xp_cmdshell()` (`DANGEROUS_FUNCTION_BLOCKED`)
 - Invalid SQL syntax
 - From v15.0.1, a query longer than `max_query_chars` characters, which `SQLGuard` does not read (`QUERY_TOO_LARGE`)
-- In releases after v16.0.0, a `dialect` that is not a dialect name `sqlglot` knows, such as `""` or `"mysql, normalization_strategy = lowercase"` (`UNSUPPORTED_DIALECT`). `SQLGuard` checks the dialect after the size bound and before it reads the query. It reads a known name in any ASCII case, with ASCII whitespace around it, and reads `postgresql` as `postgres`. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
+- From v17.0.0, a `dialect` that is not a dialect name `sqlglot` knows, such as `""` or `"mysql, normalization_strategy = lowercase"` (`UNSUPPORTED_DIALECT`). `SQLGuard` checks the dialect after the size bound and before it reads the query. It reads a known name in any ASCII case, with ASCII whitespace around it, and reads `postgresql` as `postgres`. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
 
 `SQLGuard` expands MySQL and MariaDB executable comments (`/*! ... */`) before it checks the query. With `allow_mutation=False` (the default), a pass means one read-only statement with no blocked function. It is a pre-filter, and the server's `SQLVerifier` decides admission. [`QWEDClient.verify_sql`](/sdks/python#verify_sql-query-schema_ddl-dialect) always calls the server.
 
