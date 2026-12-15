@@ -64,6 +64,8 @@ Every `verify*` method except `verifyAgent` returns a `VerificationResponse` tha
 
 Numbers come from `JSON.parse`, so an integer above 2^53 or a long decimal is rounded. `JSON.stringify` of a parsed response writes the server's status text back as `status` when `status` is `UNKNOWN`, so a cached or logged response keeps it.
 
+From v17.0.1, the SDK also exports `canonicalJson`, `canonicalJsonOfText`, `computeProofRef` and `proofRefOfJsonText`, so you can rebuild a `proof_ref` from evidence when its token names `canonical-json-1`. See [Rebuild a `proof_ref` in TypeScript, Go or Rust](/advanced/attestations#rebuild-a-proof_ref-in-typescript-go-or-rust).
+
 ### Gate on `isAdmitted()`
 
 Use `isAdmitted(result)` to decide whether to act on a result. Don't gate on `status` alone.
@@ -125,6 +127,34 @@ try {
 }
 ```
 
+## Resolve a Verification Context document
+
+From v17.0.1, the SDK rebuilds the two commitments a [Verification Context document](/specs/verification-context) carries, from the document's JSON text. Pass the text exactly as you received it, not a parsed object. The SDK reads it with its canonical reader, not `JSON.parse`.
+
+| Export | Description |
+|--------|-------------|
+| `computeDocumentProofRef(text)` | Resolves to the SHA-256 of the canonical encoding of `{"formal_statement": object.formal_statement, "context": context}`, without the stored `context.evidence.proof_ref` |
+| `computeDocumentHash(text)` | Resolves to the SHA-256 of the canonical encoding of the whole document without its top-level `attestation`. This is the `document_hash` a v1.1 attestation signs |
+| `resolveDocumentProofRef(text)` | Resolves to `true` only when `verdict` is `VERIFIED` and the stored `proof_ref` is a string equal to the computed one |
+| `DocumentError` | The first two functions throw it. Its `reason` is a canonical encoding refusal, `not_an_object` or `missing_bound_field` |
+
+```typescript
+import { computeDocumentHash, resolveDocumentProofRef } from '@qwed-ai/sdk';
+
+const documentText = await response.text(); // the document as received, not parsed
+
+if (!(await resolveDocumentProofRef(documentText))) {
+  throw new Error('the Verification Context document does not resolve');
+}
+const documentHash = await computeDocumentHash(documentText);
+```
+
+`resolveDocumentProofRef` returns `false` for text it can't read or a document missing a bound field. All three functions hash with Web Crypto. Where the runtime has none, such as a browser page served over plain `http://` from a host other than localhost, they reject with the runtime's error, `resolveDocumentProofRef` included.
+
+<Warning>
+Resolving shows that the document is whole, not who issued it. Anyone can compute a `proof_ref` and a document hash. This SDK doesn't check a document's attestation, and it doesn't validate the document against the spec's JSON Schema. Until it does, have the server check the document with [`POST /verification-context/resolve`](/api/endpoints#verification-context-endpoints), or use the Python SDK, whose `verify_document_attestation()` checks the attestation.
+</Warning>
+
 ## Verification methods
 
 Every method returns a promise that rejects with a `QWEDError` on a network error or a non-2xx response. The short examples below leave that out; wrap your calls as the examples above and [Error handling](#error-handling) show, and treat a rejected call as not admitted.
@@ -183,16 +213,21 @@ console.log(result.status);                // 'UNVERIFIABLE'
 console.log(result.deterministic_verdict); // 'SUPPORTED'
 ```
 
-### verifySQL(query, schema)
+### verifySQL(query, schema, options)
 
-Validate SQL queries against a schema.
+Validate SQL queries against a schema, read in one dialect.
 
 ```typescript
 const result = await client.verifySQL(
   'SELECT * FROM users WHERE id = 1',
-  'CREATE TABLE users (id INT, name TEXT)'
+  'CREATE TABLE users (id INT, name TEXT)',
+  { dialect: 'postgres' }
 );
 ```
+
+The verdict holds for the dialect you pass and no other, so pass the dialect your database speaks in `options.dialect`. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
+
+From v17.0.1, `verifySQL` sends `'postgres'` when you give no dialect, so the verdict is for PostgreSQL only. It sends an empty dialect as it is, and the server refuses it with HTTP `400`. Every TypeScript SDK release from the first one to 16.0.0 sends `'postgresql'` for a dialect that is missing or empty. A v17.0.1 or later server reads `'postgresql'` as `'postgres'` and verifies the query as PostgreSQL.
 
 ### verifyProcess(reasoningTrace, options)
 
