@@ -294,7 +294,7 @@ The server uses the canonical encoding for the evidence of every engine that has
 
 The server refuses evidence nested too deeply to encode instead of hashing it the earlier way. The schema and UCP routes then return `BLOCKED`.
 
-The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. In releases after v16.0.0, the TypeScript, Go and Rust SDKs rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). See [Rebuild a `proof_ref` in TypeScript, Go or Rust](#rebuild-a-proof_ref-in-typescript-go-or-rust). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
+The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. From v17.0.0, the TypeScript, Go and Rust SDKs rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). See [Rebuild a `proof_ref` in TypeScript, Go or Rust](#rebuild-a-proof_ref-in-typescript-go-or-rust). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
 
 <Warning>
 In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
@@ -306,7 +306,7 @@ In releases after v15.0.1, the same request gives a different `proof_ref` than e
 
 ### Rebuild a `proof_ref` in TypeScript, Go or Rust
 
-In releases after v16.0.0, the TypeScript, Go and Rust SDKs export the canonical encoding, so you can rebuild a `proof_ref` from evidence instead of trusting the one the token signs. They rebuild only a `proof_ref` whose token names `canonical-json-1`. A token without `qwed.proof_encoding` has a `proof_ref` in the earlier, Python-specific encoding, and these functions don't rebuild it.
+From v17.0.0, the TypeScript, Go and Rust SDKs export the canonical encoding, so you can rebuild a `proof_ref` from evidence instead of trusting the one the token signs. They rebuild only a `proof_ref` whose token names `canonical-json-1`. A token without `qwed.proof_encoding` has a `proof_ref` in the earlier, Python-specific encoding, and these functions don't rebuild it.
 
 The three SDKs follow the same rules:
 
