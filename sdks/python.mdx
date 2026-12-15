@@ -128,6 +128,8 @@ result = client.verify_sql(
 print(result.is_verified)  # True only when the server admits the query
 ```
 
+The verdict holds for `dialect` only, so pass the dialect your database speaks. `dialect` defaults to `"sqlite"`, which means SQLite semantics only. From v17.0.1, the server reads a dialect name in any ASCII case and reads `"postgresql"` as `"postgres"`. It answers HTTP `400` for a dialect it doesn't know, an empty one included, and never reads it as another dialect. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
+
 `verify_sql` always sends the query to `POST /verify/sql`, and `is_verified` follows the server's admission. If the server can't be reached or the request times out, it returns `status="UNVERIFIABLE"` and `is_verified=False`. It never answers from the local [`SQLGuard`](/sdks/guards#sqlguard).
 
 <Warning>
@@ -285,11 +287,11 @@ The server can run only the maths, code, and SQL engines again. A `VERIFIED` ans
 |--------|----------------------|
 | SQL | `schema_ddl` (required) and `dialect` (defaults to `sqlite`) |
 | Code | `language` (defaults to `python`) |
-| Maths | `context` |
+| Maths | `context`. An identity takes none: leave it out, or send `null` or `{}`. An expression without `=` takes at most `{"domain": "real"}`. See [Maths context](/engines/math#maths-context) |
 
 No token signs the inputs. What counts is whether the engine reproduces the verdict and its `proof_ref` with them: inputs that lead the engine to another result give a `BLOCKED` document.
 
-In releases after v15.0.1, the server computes the fresh `proof_ref` the way the token says its own was ([`qwed.proof_encoding`](/advanced/attestations#how-the-proof_ref-is-computed)). A token that names `canonical-json-1` is compared with the fresh result's canonical `proof_ref`. A token that names no encoding, such as one issued by an earlier release, is compared with the `proof_ref` that `json.dumps(evidence, sort_keys=True)` gives. A token that names any other value, or whose `proof_ref` doesn't match the encoding it names, is `not_reproduced`.
+From v16.0.0, the server computes the fresh `proof_ref` the way the token says its own was ([`qwed.proof_encoding`](/advanced/attestations#how-the-proof_ref-is-computed)). A token that names `canonical-json-1` is compared with the fresh result's canonical `proof_ref`. A token that names no encoding, such as one issued by an earlier release, is compared with the `proof_ref` that `json.dumps(evidence, sort_keys=True)` gives. A token that names any other value, or whose `proof_ref` doesn't match the encoding it names, is `not_reproduced`.
 
 The document records the re-run under `context.evidence.evidence.developer_fields`. The `reverification` object holds the `engine` and the `outcome`. For a reproduced result, it also holds `engine_admission`, which is what the admission rule says of the fresh result. `attested_admission` holds the admission the token signs, when it signs one.
 
@@ -299,7 +301,7 @@ The document records the re-run under `context.evidence.evidence.developer_field
 | `reproduced` | As above, but the token signs no `ADMIT` or the fresh result is not admitted | `VERIFIED` · `DENY` | `verification_context.reverified` |
 | `not_reproduced` | The engine reached another result or another `proof_ref` | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_not_rerunnable` | The token names an engine other than maths, code, or SQL | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
-| `inputs_invalid` | `engine_inputs` has a key the engine doesn't take, a value of the wrong type or an empty string, misses a required key, or the statement and inputs together exceed 1,000,000 characters | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
+| `inputs_invalid` | `engine_inputs` has a key the engine doesn't take, a value of the wrong type or an empty string, misses a required key, or the statement and inputs together exceed 1,000,000 characters. From v17.0.1, also a maths `context` the engine does not apply, or a SQL `dialect` that is not a known dialect's name | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_busy` | The engine already runs four re-runs, so the server refuses this one at once | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 | `engine_failed` | The engine raised an error or did not finish in time | `BLOCKED` · `DENY` | `verification_context.attested_not_reverified` |
 
@@ -375,7 +377,7 @@ When the attestation check fails, both methods return the failure without asking
 
 `resolve_verification_context()` returns the same errors with `resolved` in place of `valid`. If the client can't fetch the server's keys, it raises `KeysUnavailableError` instead of reporting the document invalid. From v15.0.0, a client created with `jwks=` uses those keys and never fetches any, and a client whose base URL is plain `http://` to another machine raises `InsecureKeyFetchError` unless it pins the keys. See [Pinned keys](/advanced/attestations#pinned-keys). Pass `require_attestation=False` to check the schema or `proof_ref` alone, for example for a v1.0 document you built locally.
 
-In releases after v15.0.1, both methods take `at`: Unix seconds or a timezone-aware `datetime`, no later than now. The client checks the attestation at that time instead of now, then sends `at` to the server, which checks it at the same time. Use it for a document you kept with a record, after its attestation has expired. Take the time from the record, never from the document or whoever hands it to you. See [Check a stored token at the time of its record](/advanced/attestations#check-a-stored-token-at-the-time-of-its-record).
+From v16.0.0, both methods take `at`: Unix seconds or a timezone-aware `datetime`, no later than now. The client checks the attestation at that time instead of now, then sends `at` to the server, which checks it at the same time. Use it for a document you kept with a record, after its attestation has expired. Take the time from the record, never from the document or whoever hands it to you. See [Check a stored token at the time of its record](/advanced/attestations#check-a-stored-token-at-the-time-of-its-record).
 
 ```python
 result = client.validate_verification_context(document, at=1796200200)  # the audit row's timestamp
@@ -472,7 +474,7 @@ The mapping preserves the fail-closed invariants: `VERIFIED` documents carry a `
 
 ## Audit checkpoints
 
-In releases after v15.0.1, `qwed_sdk` exports `verify_checkpoint` and `checkpoint_holds`. Use them to check a [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) offline, against a CSV export of the trail and keys you hold:
+From v16.0.0, `qwed_sdk` exports `verify_checkpoint` and `checkpoint_holds`. Use them to check a [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) offline, against a CSV export of the trail and keys you hold:
 
 ```python
 import csv

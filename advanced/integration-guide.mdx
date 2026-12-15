@@ -310,9 +310,9 @@ QWED_ENABLE_ATTESTATION=true
 
 ## Performance tips
 
-1. **Cache Results:** Use Redis for repeated verifications
+1. **Cache Results:** [`QWEDLocal`](/advanced/qwed-local#deterministic-caching) caches its results on disk. The server doesn't cache verification results
 2. **Async Verification:** Don't block LLM calls
-3. **Selective Domains:** Only enable engines you need
+3. **Selective Domains:** Only call the engines you need
 4. **Timeout Tuning:** Adjust based on complexity
 
 ```python
@@ -321,9 +321,7 @@ from qwed_sdk import QWEDClient
 
 client = QWEDClient(
     api_key="qwed_...",
-    timeout_ms=3000,  # 3 second timeout
-    cache_enabled=True,
-    engines=["math", "code"]  # Only what you need
+    timeout=3.0,  # 3 second timeout
 )
 ```
 
