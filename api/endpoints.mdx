@@ -221,17 +221,14 @@ Verify mathematical expressions or equations using SymPy symbolic computation.
 
 ```json
 {
-  "expression": "x**2 + 2*x + 1 = (x+1)**2",
-  "context": {
-    "domain": "real"
-  }
+  "expression": "x**2 + 2*x + 1 = (x+1)**2"
 }
 ```
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `expression` | string | Yes | Mathematical expression or equation. Use `=` for equations. An expression without `=` states no claim, so it is not verified |
-| `context` | object | No | Optional context (e.g., `{"domain": "real"}` to restrict to real numbers) |
+| `context` | object | No | For an expression without `=`, `{"domain": "real"}` restricts the value to real numbers. From v17.0.1, the endpoint returns `400` for any other key or value, and for any context key sent with an expression that has `=`. See [Maths context](/engines/math#maths-context) |
 
 **Response (equation):**
 
@@ -1049,7 +1046,7 @@ Verify multiple items in a single request. Processes all items concurrently and 
 | `items` | array | Yes | Array of verification items (max 100) |
 | `items[].query` | string | Yes | The claim to verify |
 | `items[].type` | string | No | Verification type: `natural_language`, `logic`, `math`, `code`, `fact`, `sql` (default: `natural_language`) |
-| `items[].params` | object | No | Additional parameters for the verification |
+| `items[].params` | object | No | Additional parameters for the verification. A maths item takes `params.context`, read as `POST /verify/math` reads `context`. From v17.0.1, a maths item fails when the engine doesn't apply its context, or when `params` is not an object or `null` |
 
 **Response:**
 
