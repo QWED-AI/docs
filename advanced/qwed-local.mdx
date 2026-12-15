@@ -170,7 +170,7 @@ print(result.evidence["admission"])   # "BLOCKED"
 print(result.evidence["issues"])      # CodeVerifier issues, e.g. process_execution
 ```
 
-`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, `proof_ref`, and `proof_encoding`. From v17.0.0, `proof_encoding` says how the `proof_ref` was computed: `"canonical-json-1"`, or `None` for the earlier encoding. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
+`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, `proof_ref`, and `proof_encoding`. From v17.0.1, `proof_encoding` says how the `proof_ref` was computed: `"canonical-json-1"`, or `None` for the earlier encoding. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
 
 From v9.1.0, `CodeVerifier` admits Python code only when the modules and module names it uses, its builtins, and its special attributes are on QWED's lists. `QWEDLocal` uses the default lists with no trusted modules, so code that imports a third-party module such as `numpy` is not admitted. See [Only listed modules, builtins and attributes are admitted](/engines/code#only-listed-modules-builtins-and-attributes-are-admitted). `QWEDLocal` does not serve code results it cached before v9.1.0.
 
@@ -199,7 +199,7 @@ result = client.verify_math("2+2")
 # -> Returns instantly!
 ```
 
-**What a cached answer is bound to:** `QWEDLocal` reads a cached answer only for the exact query and provider, under the same cache policy. For `verify_math` and `verify_logic`, the model must match too. From v17.0.0, the cache key of `verify_math`, `verify_logic` and `verify_code` also holds:
+**What a cached answer is bound to:** `QWEDLocal` reads a cached answer only for the exact query and provider, under the same cache policy. For `verify_math` and `verify_logic`, the model must match too. From v17.0.1, the cache key of `verify_math`, `verify_logic` and `verify_code` also holds:
 
 - The Python version, implementation and platform
 - The installed `qwed_sdk` and `qwed_new` versions
@@ -365,7 +365,7 @@ result = client.verify("2+2")
 
 `QWED_QUIET` does not hide every line: the missing SymPy or Z3 warnings, the Privacy Shield notice and the GitHub message do not check it.
 
-From v17.0.0, a status line never makes a `verify_*` call raise. When standard output cannot encode a line, such as its emoji on a redirected Windows stream that uses cp1252, `QWEDLocal` writes the line again with those characters replaced. When the stream cannot be written at all, such as a closed pipe, `QWEDLocal` drops the line and logs a debug message on the `qwed_sdk.qwed_local` logger. Either way, the call returns its result.
+From v17.0.1, a status line never makes a `verify_*` call raise. When standard output cannot encode a line, such as its emoji on a redirected Windows stream that uses cp1252, `QWEDLocal` writes the line again with those characters replaced. When the stream cannot be written at all, such as a closed pipe, `QWEDLocal` drops the line and logs a debug message on the `qwed_sdk.qwed_local` logger. Either way, the call returns its result.
 
 ---
 
