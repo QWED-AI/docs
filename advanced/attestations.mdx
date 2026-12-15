@@ -122,7 +122,7 @@ The claim sits under `qwed`, not in the registered JWT `aud` claim, so a release
 
 ### Check a stored token at the time of its record
 
-A token lives for `QWED_ATTESTATION_TTL_SECONDS`: 24 hours by default, 30 days at most. Without a time, every check refuses an expired token, so a token you keep with a record, such as an audit row, stops verifying long before you read the record. In releases after v15.0.1, pass the record's time to check the token as it stood then:
+A token lives for `QWED_ATTESTATION_TTL_SECONDS`: 24 hours by default, 30 days at most. Without a time, every check refuses an expired token, so a token you keep with a record, such as an audit row, stops verifying long before you read the record. From v16.0.0, pass the record's time to check the token as it stood then:
 
 ```python
 from datetime import datetime, timezone
@@ -147,7 +147,7 @@ The key that signed the token must still be in the JWKS you verify against. Run 
 
 `QWEDAsyncClient.verify_attestation()`, the offline `verify_attestation()` and `verify_document_attestation()` (module function and client methods) take the same `at` argument. The other SDKs take `at` (TypeScript, Unix seconds or a `Date`), `AttestationOptions.At` (Go, a `time.Time`) and `.at(...)` on `AttestationOptions` (Rust, a `SystemTime`). On the server, `AttestationService.verify_attestation(token, at=...)` takes Unix seconds, no later than now. To check a Verification Context document at its record's time, see `validate_verification_context` in the [Python SDK](/sdks/python) and the CLI's [`qwed context validate --at`](/advanced/cli).
 
-Releases after v15.0.1 also refuse a bad leeway when you pass no time. The Python and TypeScript SDKs refuse a leeway that isn't a finite, non-negative number of seconds (a NaN leeway made every time check pass), the Go SDK refuses a negative `Leeway`, and the TypeScript SDK refuses a `now` that isn't a finite number.
+v16.0.0 and later also refuse a bad leeway when you pass no time. The Python and TypeScript SDKs refuse a leeway that isn't a finite, non-negative number of seconds (a NaN leeway made every time check pass), the Go SDK refuses a negative `Leeway`, and the TypeScript SDK refuses a `now` that isn't a finite number.
 
 ### Offline, or against keys you pinned
 
@@ -271,7 +271,7 @@ Tokens last `QWED_ATTESTATION_TTL_SECONDS` (24 hours by default, from 60 seconds
 }
 ```
 
-This is a verdict token from a release after v15.0.1. Tokens from v15.0.0 and v15.0.1 have no `qwed.proof_encoding`. Tokens from earlier releases are format `"1.0"` and have none of `verifier_version`, `proof_encoding` or `audience`.
+This is a verdict token from v16.0.0 or later. Tokens from v15.0.0 and v15.0.1 have no `qwed.proof_encoding`. Tokens from earlier releases are format `"1.0"` and have none of `verifier_version`, `proof_encoding` or `audience`.
 
 `qwed.admission` is present only on routes that decide an admission. It is `ADMIT` or `BLOCKED`, and the server signs `ADMIT` only for a `VERIFIED` result that is verified and bound to its proof.
 
@@ -279,7 +279,7 @@ This is a verdict token from a release after v15.0.1. Tokens from v15.0.0 and v1
 
 ### How the `proof_ref` is computed
 
-`qwed.proof_hash` is the answer's `proof_ref`: `sha256:` followed by the SHA-256 of the engine's evidence. In releases after v15.0.1, the token also signs `qwed.proof_encoding`, which names how the server wrote that evidence before hashing it:
+`qwed.proof_hash` is the answer's `proof_ref`: `sha256:` followed by the SHA-256 of the engine's evidence. From v16.0.0, the token also signs `qwed.proof_encoding`, which names how the server wrote that evidence before hashing it:
 
 | `qwed.proof_encoding` | The `proof_ref` is SHA-256 of |
 |-----------------------|-------------------------------|
@@ -297,7 +297,7 @@ The server refuses evidence nested too deeply to encode instead of hashing it th
 The claim is part of token format `"1.1"`, not a new format. A verifier that doesn't know `qwed.proof_encoding` ignores it, so SDKs from v15.0.1 and earlier still verify the new tokens, and `qwed.proof_hash` is still the answer's `proof_ref`. The TypeScript, Go and Rust SDKs don't yet rebuild a canonical `proof_ref` from evidence ([#773](https://github.com/QWED-AI/qwed-verification/issues/773)). The Python SDK's `verify_attestation()` returns it in the verified claims, as `claims["qwed"]["proof_encoding"]`. The TypeScript claims and Rust's `QwedClaims` have an optional `proof_encoding`, and Go's `QWEDClaims` has `ProofEncoding`. Each is empty when the token names no encoding.
 
 <Warning>
-In releases after v15.0.1, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
+From v16.0.0, the same request gives a different `proof_ref` than earlier releases did, and so does a compliance export regenerated for the same period. Don't compare a stored `proof_ref` from an earlier release with a new one. To check a stored one, rebuild it with `json.dumps(evidence, sort_keys=True)`, or `str(evidence)` for natural-language maths.
 
 - A `proof_ref` commits to evidence under the encoding its token names. It isn't an identifier that stays the same across releases. To identify a verification, use its audit entry's id or the token's `jti`.
 - Records and tokens made by earlier releases aren't rewritten. A token with no `qwed.proof_encoding` is read as the earlier encoding.
@@ -385,7 +385,7 @@ AttestationResult(
 )
 ```
 
-A caller can't obtain a signed attestation for a claim it has no proof of. `UNVERIFIABLE` and `BLOCKED` verdicts are unaffected. Pass the diagnostic's `proof_ref` as `proof_hash` and its `proof_encoding` as `proof_encoding`, so the token's `qwed.proof_hash` claim matches the result on the consuming side and the token names how the server computed it. In releases after v15.0.1, a diagnostic built from a dict of evidence has a `proof_ref` in the canonical encoding, so a `proof_data` string from `json.dumps(evidence, sort_keys=True)` no longer hashes to it. The token signs a `proof_data` hash with no `qwed.proof_encoding`.
+A caller can't obtain a signed attestation for a claim it has no proof of. `UNVERIFIABLE` and `BLOCKED` verdicts are unaffected. Pass the diagnostic's `proof_ref` as `proof_hash` and its `proof_encoding` as `proof_encoding`, so the token's `qwed.proof_hash` claim matches the result on the consuming side and the token names how the server computed it. From v16.0.0, a diagnostic built from a dict of evidence has a `proof_ref` in the canonical encoding, so a `proof_data` string from `json.dumps(evidence, sort_keys=True)` no longer hashes to it. The token signs a `proof_data` hash with no `qwed.proof_encoding`.
 
 ## Server-side verification
 
@@ -400,7 +400,7 @@ A token's header `typ` and its `qwed.version` claim name its format. Each format
 | Verdict (issued from v15.0.0) | `qwed-attestation+jwt` | `"1.1"` | ES256 | EC P-256 | SHA-256 |
 | Verdict (still accepted) | `qwed-attestation+jwt` | `"1.0"` | ES256 | EC P-256 | SHA-256 |
 | Verification Context document | `qwed-context+jwt` | `"1.1"` | ES256 | EC P-256 | SHA-256 |
-| Audit checkpoint (releases after v15.0.1) | `qwed-checkpoint+jwt` | `"1.0"` | ES256 | EC P-256 | SHA-256 |
+| Audit checkpoint (from v16.0.0) | `qwed-checkpoint+jwt` | `"1.0"` | ES256 | EC P-256 | SHA-256 |
 
 The server signs each token with its format's algorithm. When it verifies a token, it accepts only the algorithms of that token type's formats, then reads the format from the verified token and holds the token to that format's algorithm. Nothing is negotiated: a new algorithm would be a new format version beside the old one.
 

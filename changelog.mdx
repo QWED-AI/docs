@@ -11,7 +11,7 @@ Jump to: [Check a stored token at the time of its record](#qwed-verification-—
 
 ## QWED Verification — A stored token can be checked at the time of its record
 
-**Unreleased** · [GitHub PR #775](https://github.com/QWED-AI/qwed-verification/pull/775) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
+**v16.0.0** · [GitHub PR #775](https://github.com/QWED-AI/qwed-verification/pull/775) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
 
 > Attestations live for 24 hours by default and 30 days at most, and every check refused an expired one. A token stored with an audit row stopped verifying long before anyone read the row, even with the key that signed it. Every attestation check now takes a time to check the token at.
 
@@ -32,7 +32,7 @@ See [Check a stored token at the time of its record](/advanced/attestations#chec
 
 ## QWED Verification — Engine proof_ref values use one canonical encoding, and the token names it
 
-**Unreleased** · [GitHub PR #772](https://github.com/QWED-AI/qwed-verification/pull/772) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
+**v16.0.0** · [GitHub PR #772](https://github.com/QWED-AI/qwed-verification/pull/772) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
 
 > An engine's `proof_ref` was SHA-256 of `json.dumps(evidence, sort_keys=True)`, whose separators, ASCII escaping and float spelling are Python's, and the natural-language maths path hashed `str(evidence)`, a Python dict repr. A checker in Go, Rust or TypeScript could not rebuild either without copying Python. QWED now hashes a dict of evidence in the canonical encoding that Verification Context documents already use, and the verdict's token names that encoding.
 
@@ -75,7 +75,7 @@ See [Query size bounds](/engines/sql#query-size-bounds).
 
 ## QWED Verification — Audit rows record engine releases and proof evidence, and QWED signs checkpoints of the audit chain
 
-**Unreleased** · [GitHub PR #771](https://github.com/QWED-AI/qwed-verification/pull/771) · [GitHub PR #774](https://github.com/QWED-AI/qwed-verification/pull/774) · [GitHub PR #776](https://github.com/QWED-AI/qwed-verification/pull/776) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
+**v16.0.0** · [GitHub PR #771](https://github.com/QWED-AI/qwed-verification/pull/771) · [GitHub PR #774](https://github.com/QWED-AI/qwed-verification/pull/774) · [GitHub PR #776](https://github.com/QWED-AI/qwed-verification/pull/776) · [Issue #578](https://github.com/QWED-AI/qwed-verification/issues/578)
 
 > An audit row named the QWED version that wrote it (`verifier_version`) and nothing about SymPy, SQLGlot or z3-solver, although one QWED version can run different releases of them within the ranges it allows, and those releases decide verdicts. A row also stored its result's `proof_ref` but not the text that `proof_ref` is the SHA-256 of, so nobody could rebuild the `proof_ref` from the row. And the chain detected an edited, reordered or removed entry between the ones that remain, but not the removal of the newest entries. Each row now records the releases installed in the server that wrote it, and the text its `proof_ref` hashes, and QWED signs checkpoints of the chain head that an operator keeps outside the database.
 
@@ -105,7 +105,7 @@ See [`GET /audit/logs`](/api/authentication#get-%2Faudit%2Flogs), [Audit trail v
 
 ## QWED Verification — The server no longer requires API_KEY_SECRET
 
-**Unreleased** · [GitHub PR #770](https://github.com/QWED-AI/qwed-verification/pull/770) · [Issue #670](https://github.com/QWED-AI/qwed-verification/issues/670)
+**v16.0.0** · [GitHub PR #770](https://github.com/QWED-AI/qwed-verification/pull/770) · [Issue #670](https://github.com/QWED-AI/qwed-verification/issues/670)
 
 > The server's settings refused to load without `API_KEY_SECRET`, and nothing read its value. `qwed init` and `qwed doctor` load those settings first, so on a fresh install both stopped before `qwed init` reached the step that generates the server's secrets.
 
@@ -125,7 +125,7 @@ See [Required secrets](/advanced/security-hardening#required-secrets) and the [e
 
 ## QWED Verification — pip install qwed caps SymPy and SQLGlot below their next major release
 
-**Unreleased** · [GitHub PR #762](https://github.com/QWED-AI/qwed-verification/pull/762) · [Issue #583](https://github.com/QWED-AI/qwed-verification/issues/583)
+**v16.0.0** · [GitHub PR #762](https://github.com/QWED-AI/qwed-verification/pull/762) · [GitHub PR #767](https://github.com/QWED-AI/qwed-verification/pull/767) · [Issue #583](https://github.com/QWED-AI/qwed-verification/issues/583)
 
 > SymPy and SQLGlot decide verdicts. `pip install qwed` accepted any SymPy release from 1.12 and any SQLGlot release from 28.0.0, with no upper bound, so two installs of the same QWED version could decide the same input differently.
 
