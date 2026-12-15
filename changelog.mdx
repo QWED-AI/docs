@@ -5,7 +5,28 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [Batch maths tokens sign the evaluated text](#qwed-verification-—-a-token-signs-the-statement-its-engine-evaluated) · [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+
+---
+
+## QWED Verification — A token signs the statement its engine evaluated
+
+**v17.0.1** · [GitHub PR #796](https://github.com/QWED-AI/qwed-verification/pull/796) · [Issue #784](https://github.com/QWED-AI/qwed-verification/issues/784)
+
+> A verdict token's `qwed.query_hash` is the SHA-256 of the statement the verdict is about. A `/verify/batch` maths item was evaluated without the whitespace around it but signed with it. The natural-language maths and logic routes built the signed statement from the copy of the response made safe to display. QWED now signs the statement as the engine was given it on all three.
+
+### What changed
+
+- **Batch maths items.** A `/verify/batch` maths item's token signs the text the engine evaluates: the item without the whitespace around it, as `/verify/math` signs the expression it evaluates. The item's result gives that text in `developer_fields.query`. The item's `proof_ref` does not change.
+- **Natural-language maths and logic.** The signed statement, and the logic evidence, come from what the engine was given, not from the response after QWED removes markup and escapes `& < > " '` for display. What a response shows is made safe as before. No `proof_ref` or `query_hash` changes for a result these routes return today, because the maths engine, the maths whitelist and the logic DSL each refuse text that this display step would change.
+
+<Warning>
+**`query_hash` changes for a batch maths item with whitespace around it.** Before: from v6.0.0 to v16.0.0, the token signed the item's text as sent, including the whitespace around it, which did not match the text the engine evaluated. After: the token signs the text without that whitespace.
+
+To migrate, pass the item's `developer_fields.query` as `query` when you check the token with `verify_attestation()` or `enforce_trust_decision()`, and when you send it to `POST /verification-context/from-diagnostic`. With the item's text as sent, `from-diagnostic` returns a `BLOCKED` document with admission `DENY`.
+</Warning>
+
+See [Batch maths items](/advanced/attestations#batch-maths-items).
 
 ---
 
