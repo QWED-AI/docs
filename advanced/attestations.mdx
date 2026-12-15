@@ -122,7 +122,7 @@ The claim sits under `qwed`, not in the registered JWT `aud` claim, so a release
 
 ### Batch maths items
 
-A `/verify/batch` maths item is evaluated without the whitespace around it, as Python's `str.strip()` removes it (spaces, tabs, line breaks and other Unicode whitespace such as U+00A0 and U+3000). Whitespace inside the text stays, and a zero-width space is not whitespace. From v17.0.0, the item's token signs that evaluated text: its `qwed.query_hash` is the SHA-256 of the text without the surrounding whitespace. The item's result gives that text in `developer_fields.query`.
+A `/verify/batch` maths item is evaluated without the whitespace around it, as Python's `str.strip()` removes it (spaces, tabs, line breaks and other Unicode whitespace such as U+00A0 and U+3000). Whitespace inside the text stays, and a zero-width space is not whitespace. From v17.0.1, the item's token signs that evaluated text: its `qwed.query_hash` is the SHA-256 of the text without the surrounding whitespace. The item's result gives that text in `developer_fields.query`.
 
 For example, an item sent as `"  2 + 2 = 4\n"` is evaluated as `"2 + 2 = 4"`, and its token's `qwed.query_hash` is `sha256("2 + 2 = 4")`:
 
@@ -131,7 +131,7 @@ For example, an item sent as `"  2 + 2 = 4\n"` is evaluated as `"2 + 2 = 4"`, an
 
 `POST /verify/math` gives the engine the expression as you send it, whitespace included, and signs that.
 
-From v6.0.0 to v16.0.0, a batch maths item's token signed the item's text as you sent it, with the whitespace around it, although the engine evaluated it without. For an item with whitespace around it, the `query_hash` changes from v17.0.0. Its `proof_ref` does not change.
+From v6.0.0 to v16.0.0, a batch maths item's token signed the item's text as you sent it, with the whitespace around it, although the engine evaluated it without. For an item with whitespace around it, the `query_hash` changes from v17.0.1. Its `proof_ref` does not change.
 
 ### Check a stored token at the time of its record
 
