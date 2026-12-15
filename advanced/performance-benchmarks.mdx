@@ -50,17 +50,17 @@ Cost comparisons, hosted pricing, an ROI calculator and comparisons with other t
 
 ## Latency optimization tips
 
-### 1. Enable Redis caching
+### 1. Cache repeated `QWEDLocal` calls
+
+`QWEDLocal` caches its results on disk by default. The server keeps no verification result in Redis: it uses Redis only for rate limiting.
 
 ```python
-from qwed_sdk import QWEDClient
+from qwed_sdk import QWEDLocal
 
-client = QWEDClient(
-    cache_enabled=True,
-    redis_url="redis://localhost:6379"
-)
+client = QWEDLocal(provider="openai", model="gpt-4o-mini", api_key="...")
 
-# Repeated verifications are served from the cache
+client.verify_math("2+2")  # Calls the model
+client.verify_math("2+2")  # Reads the cached answer
 ```
 
 ### 2. Async verification
