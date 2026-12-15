@@ -67,7 +67,7 @@ Use these extension-specific actions when you want domain-focused checks in your
 | `engine` | Verification engine: `math`, `logic`, `code`, `sql`, `shell` | No | `math` |
 | `paths` | Comma-separated glob patterns for files to scan (e.g., `src/**/*.py`). Leave unset to use the mode default. See [Scan paths](#scan-paths) | No | `''` (mode default) |
 | `output_format` | Output format: `text`, `json`, `sarif`, `verification-context` | No | `text` |
-| `fail_on_findings` | Fail the action if security issues are found or a scan is `UNVERIFIABLE` | No | `true` |
+| `fail_on_findings` | Fail the step when a scan or `verify` result is not admitted, or when `verify-process` reports a finding. From v17.0.1, only `false` turns this off, in any case and with surrounding spaces ignored. See [Turn off the failure gate](#turn-off-the-failure-gate) | No | `true` |
 
 <Note>
   Each engine requires different inputs:
@@ -75,6 +75,16 @@ Use these extension-specific actions when you want domain-focused checks in your
   - **logic** — requires `query`
   - **code** — requires `llm_output` (passed as the code to analyze)
 </Note>
+
+### Turn off the failure gate
+
+By default, the step fails when a scan or `verify` result is not admitted, or when `verify-process` reports a finding. Set `fail_on_findings: "false"` to let the step pass and gate later steps on the `admission` output yourself. From v17.0.1, the Action strips surrounding spaces and ignores case, so `false`, `False`, `FALSE` and `" false "` all turn the gate off. Any other value keeps it on, including `no`, `0`, `off`, `yes`, `1` and an empty value.
+
+<Warning>
+**Behaviour change in v17.0.1.** From v3.0 to v16.0.0, the Action failed the step only when `fail_on_findings` was exactly `true`. Any other value, such as `True`, `yes`, `1`, an empty value or `true` with a trailing space, let a refused result pass. A job that passed with such a value can now fail. Set the input to `"false"` only when you mean to turn the gate off.
+
+The examples on this page pin `@v11.0.0`, which has the earlier behaviour: with that pin, leave the input out or set it to exactly `"true"` to keep the gate on.
+</Warning>
 
 ### Provider and model selection
 
