@@ -1,176 +1,90 @@
 ---
 sidebar_position: 10
 title: "Frequently asked questions"
-description: "Get answers to common questions about QWED verification. Learn how it differs from RAG, fine-tuning, and guardrails for deterministic LLM output validation."
+description: "Answers to common questions about QWED: what it verifies, what you need to run it, what it stores, its limits, and how to read a result."
 ---
 
 ## General
 
 ### What is QWED?
 
-QWED is a deterministic verification protocol for Large Language Models (LLMs). It treats LLMs as "untrusted translators" and verifies their outputs using formal methods (SymPy, Z3, AST, SQLGlot).
+QWED is an open-source verification server with SDKs. You send it a claim, such as a maths statement, a piece of code or an SQL query, and a deterministic engine decides it. QWED treats the output of a language model as untrusted input.
 
-### How is QWED different from other LLM tools?
+### How is QWED different from RAG, fine-tuning or guardrails?
 
-| Feature | QWED | RAG | Fine-tuning | Guardrails |
-|---------|------|-----|-------------|------------|
-| **Deterministic** | ✅ Yes | ❌ No | ❌ No | ❌ No |
-| **Mathematically proven** | ✅ Yes | ❌ No | ❌ No | ⚠️ Limited |
-| **No training required** | ✅ Yes | ⚠️ Needs docs | ❌ No | ✅ Yes |
-| **Works offline** | ❌ API-based | ✅ Yes | ✅ Yes | ✅ Yes |
-
-**QWED complements these tools** — use RAG for knowledge, QWED for verification.
+RAG and fine-tuning change what a model produces. QWED doesn't change the model: it checks a claim after the model has produced it. You can use them together. See [Comparison](/advanced/comparison).
 
 ### Do I need to run `qwed init` every time?
 
-No. Once initialized, QWED reads your provider credentials and configuration from the `.env` file that `qwed init` creates. You only need to re-run it when you want to switch LLM providers or rotate API keys. Running `qwed init` again merges new values into your existing `.env` — it does not overwrite settings you don't change.
+No. `qwed init` saves your provider settings and the server's secrets to `.env`, and QWED reads them from there. Run it again to switch providers. It merges new values into `.env` and keeps the settings you don't change.
 
 ---
 
 ## Integration
 
-### Do I need to run a backend server?
+### Do I need to run a server?
 
-**Yes.** QWED requires a backend server with your LLM API keys configured.
+**Yes**, for `QWEDClient` and the other SDKs. You run the QWED server yourself. See [Getting started](./integration/getting-started).
 
-**Architecture:**
-```
-Your app → SDK → Backend server (you run) → LLM (your key) → Verifiers
-```
+`QWEDLocal`, in the Python package, runs in your own process without a server. See [QWEDLocal](/advanced/qwed-local).
 
-**Setup:**
-```bash
-# Step 1: Configure your LLM
-cp .env.example .env
-echo "ANTHROPIC_API_KEY=sk-ant-..." >> .env
+### Do I need a model provider?
 
-# Step 2: Run backend
-python -m qwed_api
+Only for natural-language, logic and statistics requests, and for optional model checks. The maths, code and SQL engines call no model. See [LLM configuration](/getting-started/llm-configuration) for the providers. You use your own provider key.
 
-# Step 3: Use SDK
-python your_app.py
-```
+### Should I send my model's answer to `verify()`?
 
-See [Getting started](./integration/getting-started) for full setup.
+No. State the claim instead, and the engine decides it:
 
-### Do I need to call my LLM first?
-
-**No.** This is a common mistake.
-
-❌ **Wrong:**
 ```python
-llm_result = openai.chat(...)  # Don't do this
-qwed.verify(llm_result)  # Too late
+# The value your model gave
+value = "30"
+
+result = client.verify_math(f"200 * 15 / 100 = {value}")
+print(result.is_verified)  # True
 ```
 
-✅ **Correct:**
-```python
-# Let QWED backend handle LLM call
-result = qwed.verify("your question")
-```
-
-The backend server (that you run) calls the LLM using your API key.
-
-### What LLM providers does QWED support?
-
-You configure your LLM provider in the backend's `.env` file:
-
-**Supported providers:**
-- OpenAI (direct API)
-- Anthropic Claude  
-- Azure OpenAI
-- Ollama and other OpenAI-compatible endpoints
-- Google Gemini
-
-**Example `.env`:**
-```bash
-ACTIVE_PROVIDER=anthropic
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-See [LLM configuration](/getting-started/llm-configuration) for all providers.
-
-### Can I use my own LLM API key?
-
-**Yes.** You must use your own LLM API key. QWED is open source — you run the backend server with your credentials.
-
-**You provide:**
-- Your own LLM API key (in `.env`)
-- Your own backend server (run locally)
-
-**You control:**
-- Which LLM provider to use
-- All your data and keys
+`verify()` takes a question in natural language, and your model translates it. Nothing checks that the translation means what you asked, so the server never admits the answer. See [Common pitfalls](/integration/common-pitfalls).
 
 ---
 
-## Costs
+## Costs and limits
 
 ### How much does QWED cost?
 
-**Open source:** free.
-- You pay only for your own LLM API usage
-- No QWED subscription needed
-- Run backend server yourself
+QWED is free and open source, under the Apache 2.0 license. You pay for your own hosting and for your model provider, if you use one.
 
-**Costs you pay:**
-- Your LLM provider (OpenAI, Anthropic, etc)
-- Your hosting (if deploying backend)
+### What are the rate limits?
 
-**Example:**
-If using Anthropic Claude:
-- Input: $3 per million tokens
-- Output: $15 per million tokens
-- (See your LLM provider's pricing)
+You set them on the server you run. By default, the server accepts 100 requests a minute for each API key and 1,000 for all keys together. Natural-language and logic requests also have a fixed limit of 60 a minute for each organization. See [Rate limits](/api/rate-limits).
 
-### What are my rate limits?
-
-**QWED itself:** no rate limits. It's open source.
-
-**Your LLM provider:** Check their limits:
-- OpenAI: Tier-based (see dashboard)
-- Anthropic: Based on plan
-- Azure: Based on deployment
-
-If you hit your LLM provider's rate limit, implement retries:
-
-```python
-import time
-
-try:
-    result = qwed.verify(query)
-except Exception as e:
-    if "rate_limit" in str(e):
-        time.sleep(60)  # Wait and retry
-        result = qwed.verify(query)
-```
+Your model provider has limits of its own.
 
 ---
 
-## Security
+## Security and data
 
-### Is my data secure?
+### Where does my data go?
 
-**Yes.** QWED:
-- Uses encrypted connections (HTTPS/TLS)
-- Doesn't store verification queries by default
-- SOC 2 Type II compliant (Enterprise plan)
-- Supports on-premise deployment (Enterprise Pro+)
+To the server you run, and from there to your model provider for requests that use a model. The QWED project doesn't receive it.
 
-### Can QWED access my database/files?
+The server answers over plain HTTP. Put it behind a reverse proxy that terminates TLS before you expose it to a network. See [Deployment](/advanced/deployment).
 
-**No.** QWED only sees:
-- The query you send
-- SQL schema (if verifying SQL)
-- Code snippet (if verifying code)
+### Does QWED store what I send?
 
-It cannot access your application database or files.
+**Yes.** The server writes each verification to its audit log, in your database: the statement you sent, the result, and who sent it. For `/verify/code`, that is the whole code. Treat the database as being as sensitive as what you verify.
 
-### How long is data retained?
+### How long is it kept?
 
-**Default:** 30 days for audit logs  
-**Enterprise:** Configurable (90 days - 7 years)  
-**On-premise:** You control retention
+Until you delete it. QWED has no automatic deletion. See [Compliance and audit](/advanced/compliance) before you delete rows, because the audit log is a chain.
+
+### Does QWED run my SQL or connect to my database?
+
+No. The SQL engine analyses the text of the query and the schema you send. It doesn't connect to the database that the query is for.
+
+### Is QWED SOC 2 or HIPAA compliant?
+
+QWED has no such certification, and using it doesn't make your system compliant. Its audit log can support your own compliance work. See [Compliance and audit](/advanced/compliance).
 
 ---
 
@@ -178,186 +92,82 @@ It cannot access your application database or files.
 
 ### How fast is QWED?
 
-**Average response times:**
-- Simple queries: 1-2 seconds
-- Complex queries: 2-5 seconds
-- Batch processing: 0.5s per item
+It depends on the claim and your hardware. Requests that use a model also wait for your provider. Measure your own workload.
 
-**Factors affecting speed:**
-- Query complexity
-- Network latency
-- Verification engine used
+### Can I make it faster?
 
-### Can I make QWED faster?
-
-**Yes:**
-
-1. **Use batch processing:**
+1. **Send a batch.** One request takes up to 100 items:
    ```python
-   results = qwed.verify_batch(items)  # Faster than individual calls
+   batch = client.verify_batch([
+       {"query": "2+2=4", "type": "math"},
+       {"query": "3*3=9", "type": "math"},
+   ])
    ```
-
-2. **Cache results:**
-   ```python
-   @cache
-   def cached_verify(query):
-       return qwed.verify(query)
-   ```
-
-3. **Use async:**
-   ```python
-   results = await qwed.verify_async(queries)
-   ```
+2. **Send requests concurrently** with `QWEDAsyncClient`. See [Production deployment](/integration/production#2-async-processing).
+3. **Use an engine that calls no model** where you can: `verify_math()`, `verify_code()` or `verify_sql()`.
 
 ---
 
-## Verification domains
+## What QWED verifies
 
 ### What can QWED verify?
 
-**Supported domains:**
-1. **Math** - Calculations, equations, algebra
-2. **Logic** - Propositional logic, SAT/UNSAT
-3. **Code** - Security vulnerabilities, syntax
-4. **SQL** - Injection attacks, tautologies
-5. **Facts** - Multi-source consensus
-6. **Stats** - Statistical claims
-7. **Images** - Visual verification
-8. **Consensus** - Multi-model agreement
+Maths, logic, code, SQL, statistics on a CSV file, facts against a context you give, and images. Not every engine can prove a claim: some only give an advisory signal. See [Verification engines](/engines/overview).
 
 ### What can't QWED verify?
 
-**Not supported:**
-- Creative writing quality
-- Subjective opinions
-- Future predictions
-- Unstructured text summaries
-
-**Use cases:** QWED is for **objective, verifiable claims** only.
+- The quality of writing
+- Opinions
+- Predictions
+- Claims you can't state as an expression, code, a query, or a fact with its source
 
 ---
 
 ## Errors and debugging
 
-### Why is my verification failing?
+### Why is my result not verified?
 
-**Common causes:**
+Print what the server answered:
 
-1. **Malformed input:**
-   ```python
-   # ❌ Too vague
-   result = qwed.verify("calculate something")
-   
-   # ✅ Specific
-   result = qwed.verify("Calculate 15% of 200")
-   ```
-
-2. **Wrong verification method:**
-   ```python
-   # ❌ Wrong
-   result = qwed.verify(code_snippet)
-   
-   # ✅ Correct
-   result = qwed.verify_code(code_snippet, language="python")
-   ```
-
-3. **Network issues:**
-   ```python
-   result = qwed.verify(query, timeout=60)  # Increase timeout
-   ```
-
-### How do I debug verification failures?
-
-**Enable verbose mode:**
 ```python
-client = QWEDClient(api_key="...", verbose=True)
-result = client.verify("2+2=4")
-# Prints internal flow to console
+result = client.verify_math("sqrt(16)")
+print(result.status)                   # UNVERIFIABLE
+print(result.result["agent_message"])  # Expression evaluated, but no equality or proof claim was provided
 ```
 
-**Check trace:**
-```python
-result = client.verify("2+2=4", return_trace=True)
-print(result.trace)
-# Shows LLM extraction → verification steps
-```
+See [Verification results](/integration/troubleshooting#verification-results) for what each status means.
 
 ---
 
-## Production deployment
+## Production
 
 ### Is QWED production-ready?
 
-**Yes.** QWED is used in production by:
-- Financial institutions (loan calculations)
-- Healthcare AI (drug interaction checking)
-- Legal tech (contract analysis)
-- EdTech (student assessment)
+Decide that with your own tests. QWED publishes its evaluation results at [qwedai.tech/evidence](https://qwedai.tech/evidence) and its security advisories on [GitHub](https://github.com/QWED-AI/qwed-verification/security/advisories). Before you deploy, go through the [production checklist](/integration/production).
 
-### How do I deploy QWED to production?
+### What if the QWED server is down?
 
-See [Production deployment guide](/integration/production) for full checklist.
-
-**Quick steps:**
-1. Test thoroughly in staging
-2. Deploy with feature flag
-3. Start with 5% traffic (canary)
-4. Monitor metrics
-5. Gradually increase to 100%
-
-### What if QWED goes down?
-
-**Recommended:**
-1. Implement fallback mechanism
-2. Cache recent results
-3. Graceful degradation
+Treat the claim as not verified. Don't act on it, and don't fall back to an unchecked value:
 
 ```python
-try:
-    result = qwed.verify(query, timeout=5)
-except QWEDError:
-    # Fallback to cached/approximate result
-    logger.warning("QWED unavailable, using fallback")
-    return fallback_result()
+import httpx
+
+def verified(client, expression):
+    try:
+        return client.verify_math(expression).is_verified
+    except httpx.HTTPError:  # No connection, a timeout or an HTTP error answer
+        return False
 ```
 
 ---
 
-## Support
+## Help
 
 ### How do I get help?
 
-**Community (free):**
-- 📖 [Documentation](https://docs.qwedai.tech)
-- 💬 [GitHub Discussions](https://github.com/QWED-AI/qwed-verification/discussions)
-- 🐛 [Report Bugs](https://github.com/QWED-AI/qwed-verification/issues)
+- [Documentation](https://docs.qwedai.tech)
+- [GitHub Discussions](https://github.com/QWED-AI/qwed-verification/discussions)
+- [GitHub Issues](https://github.com/QWED-AI/qwed-verification/issues), for bugs and feature requests
+- [support@qwedai.tech](mailto:support@qwedai.tech)
 
-**Enterprise support:**
-- 📧 Email: support@qwedai.tech
-- 💼 Slack Connect (Enterprise customers)
-- 📞 Emergency Hotline (Enterprise Pro+)
-
-**Response times:**
-- Community: Best effort
-- Pro: 24-48 hours
-- Enterprise: 4-hour SLA
-- Enterprise Pro+: 1-hour SLA
-
-### Can I request new features?
-
-**Yes.** Submit feature requests:
-- GitHub: https://github.com/QWED-AI/qwed-verification/issues
-- Email: support@qwedai.tech
-
-**Most requested features:**
-- Real-time streaming verification (Q2 2026)
-- Client-side verification (Q3 2026)
-- More language SDKs (ongoing)
-
----
-
-## Still have questions?
-
-- 📖 [Full documentation](https://docs.qwedai.tech)
-- 💬 [Community forum](https://github.com/QWED-AI/qwed-verification/discussions)
-- 📧 Contact: support@qwedai.tech
+To report a vulnerability, use [GitHub's private reporting](https://github.com/QWED-AI/qwed-verification/security/advisories/new), not a public issue.

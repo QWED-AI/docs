@@ -16,7 +16,7 @@ sidebarTitle: "QWEDLocal"
 
 - Your API keys stay on your machine
 - Your data does not touch QWED servers
-- Useful for HIPAA, GDPR, and sensitive-data workloads
+- Only your model provider receives your prompts, and with a local model nobody does
 
 ### Model agnostic
 
@@ -84,8 +84,9 @@ client = QWEDLocal(
 )
 
 result = client.verify_math("What is 2+2?")
-print(result.verified)  # True
-print(result.value)  # 4
+print(result.value)                   # 4, what SymPy computed
+print(result.evidence["consistent"])  # True when the model's answer agrees with it
+print(result.verified)                # Always False: see below
 ```
 
 ### Option 2: OpenAI
@@ -100,8 +101,7 @@ client = QWEDLocal(
 )
 
 result = client.verify_math("What is the derivative of x^2?")
-print(result.verified)  # True
-print(result.value)  # 2*x
+print(result.value)  # 2*x, what SymPy computed
 ```
 
 ### Option 3: Anthropic Claude
@@ -117,6 +117,10 @@ client = QWEDLocal(
 
 result = client.verify("What is 5 factorial?")
 ```
+
+<Warning>
+From v11.0.0, `verify()`, `verify_math()` and `verify_logic()` never return `verified=True`. Your model writes both the answer and the expression that checks it, so their agreement shows only that the model is consistent with itself. To verify a claim that you state, send it to a QWED server with [`QWEDClient.verify_math()`](/integration/getting-started). `QWEDLocal.verify_code()` can return `verified=True`, because no model decides it.
+</Warning>
 
 ---
 
@@ -191,7 +195,7 @@ Caching avoids redundant LLM calls.
 result = client.verify_math("2+2")
 # -> 🔬 QWED Verification | Math Engine
 # -> 📝 LLM Response: 4
-# -> ✅ VERIFIED → 4
+# -> ⚠  NOT VERIFIED → 4
 
 # Second call - from cache (FREE!)
 result = client.verify_math("2+2")
@@ -324,10 +328,10 @@ Caching reduces repeated-query cost by skipping the LLM call.
 
 **Use cases:**
 
-- Healthcare (HIPAA compliance)
-- Finance (PCI-DSS compliance)
-- Government (classified data)
-- Privacy-focused applications
+- Data that must stay on your machine
+- Prototypes and scripts without a server
+
+Running locally doesn't make a system compliant with HIPAA, PCI DSS or any other rule by itself.
 
 ---
 
@@ -371,22 +375,26 @@ From v17.0.1, a status line never makes a `verify_*` call raise. When standard o
 
 ## Examples
 
-### Example 1: fact-checking pipeline
+### Example 1: find answers where the model contradicts itself
 
 ```python
 from qwed_sdk import QWEDLocal
 
 client = QWEDLocal(base_url="http://localhost:11434/v1", model="llama3")
 
-facts_to_check = [
-    "2+2=4",
-    "The derivative of x^2 is 2x",
-    "Paris is the capital of France"
+questions = [
+    "What is 17 * 23?",
+    "What is the derivative of x^2?",
 ]
 
-for fact in facts_to_check:
-    result = client.verify(fact)
-    print(f"{fact}: {'✅' if result.verified else '❌'}")
+for question in questions:
+    result = client.verify_math(question)
+    if "consistent" not in result.evidence:
+        print(f"{question} No result: {result.error}")
+    elif not result.evidence["consistent"]:
+        print(f"{question} The model contradicts its own expression")
+    else:
+        print(f"{question} {result.value} (consistent, not verified)")
 ```
 
 ### Example 2: code review automation
@@ -405,7 +413,7 @@ code_snippets = [
 
 for code in code_snippets:
     result = client.verify_code(code)
-    status = "🟢 SAFE" if result.verified else "🔴 UNSAFE"
+    status = "🟢 ADMITTED" if result.verified else "🔴 NOT ADMITTED"
     print(f"{status}: {code[:30]}...")
     if not result.verified:
         print(f"  Issues: {result.evidence.get('issues', [])}")
