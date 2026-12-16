@@ -12,7 +12,7 @@ You run the QWED server, so you set its rate limits. QWED has no plans or daily 
 |-------|---------|---------|---------------|
 | Each API key | 100 requests/minute | `QWED_RATE_LIMIT_PER_KEY` | `429` |
 | All API keys together | 1,000 requests/minute | `QWED_RATE_LIMIT_GLOBAL` | `429` |
-| Natural-language and logic requests of each organization | 60 requests/minute | Fixed | Result with status `BLOCKED` |
+| Natural-language and logic requests of each organization, counted together | 60 requests/minute | Fixed | Result with status `BLOCKED` |
 | Each client IP on anonymous `/auth/*` routes | 10 requests/minute | `QWED_RATE_LIMIT_PER_IP` | `429` |
 
 The per-key and global limits cover the `POST /verify/*` and `POST /verification-context/*` routes. Each server process counts them on its own, so more processes admit more requests. Set the variables in the server's environment and restart it.
@@ -138,12 +138,12 @@ export QWED_AUTH_TRUSTED_PROXIES=172.16.0.0/12
 When the direct peer matches a trusted proxy, QWED uses the rightmost `X-Forwarded-For` hop as the client IP. Trusted proxies append the real client address after any client-supplied entries, so clients still cannot choose their own bucket. Port suffixes (`1.2.3.4:8080`, `[2001:db8::1]:8080`) are stripped before bucketing.
 
 <Note>
-Per-IP buckets are process-local. Running multiple workers or replicas multiplies the effective per-IP budget by the process count. Run a single replica for exact limits, or move rate limiting to a shared store such as Redis before scaling out.
+Per-IP buckets are process-local. Running multiple workers or replicas multiplies the effective per-IP budget by the process count. Run a single process for exact limits. These counts don't move to Redis.
 </Note>
 
 ## Thread-safe in-memory limiter
 
-The default in-memory rate limiter is thread-safe. All check-and-record operations (per-key and global) are protected by a lock, making it safe to use with multi-threaded ASGI servers such as Uvicorn with multiple workers. The `get_reset_time` method also operates under the lock to prevent stale reads.
+The default in-memory rate limiter is thread-safe. All check-and-record operations (per-key and global) are protected by a lock, so threads in one process can't both pass the same check. Each worker process still keeps its own counts. The `get_reset_time` method also operates under the lock to prevent stale reads.
 
 ## Fail-closed enforcement
 
