@@ -4,7 +4,7 @@ title: "Usage examples"
 description: "QWED-Infra code examples for parsing Terraform, verifying IAM with Z3, cloud cost budgets, network reachability, and release boundary checks."
 ---
 
-These examples use `qwed-infra` 0.4.0. Examples 1 to 5 each answer one question about your infrastructure. Examples 6 to 9 turn an answer into evidence that another system can check.
+These examples use `qwed-infra` 0.4.0. Example 1 reads your Terraform files, and examples 2 to 5 each answer one question. Examples 6 to 9 turn an answer into evidence that another system can check.
 
 Each guard answers only the question you ask, and `VERIFIED` means that the answer is proven, not that it is safe. The [guards reference](/infra/guards) lists what each guard models and what it refuses.
 
@@ -30,7 +30,7 @@ resources = parser.parse_directory("./terraform/prod")
 ```
 
 <Warning>
-With `python-hcl2` 8, `qwed-infra` 0.4.0 can't read the policy of an `aws_iam_policy` resource and raises `ParseError`. Install an earlier version next to it: `pip install "qwed-infra==0.4.0" "python-hcl2<8"`.
+With `python-hcl2` 8, `qwed-infra` 0.4.0 reads an `aws_iam_policy` only when the policy uses `jsonencode()` and no key is in quotes. It raises `ParseError` for a heredoc, a JSON string, or a quoted key such as `"aws:SourceIp"`. Install an earlier version next to it: `pip install "qwed-infra==0.4.0" "python-hcl2<8"`.
 </Warning>
 
 ## 2. IAM Policy Verification (Z3)
