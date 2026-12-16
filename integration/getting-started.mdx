@@ -24,7 +24,7 @@ The maths, code and SQL engines call no model. You state the claim, and the engi
 
 ## Step 1: Install the server
 
-Use Python 3.10 or later, in a new folder:
+Use Python 3.10 or later, in a new folder. Python 3.12 or later needs no extra step:
 
 ```bash
 mkdir qwed-server && cd qwed-server
@@ -32,6 +32,14 @@ python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install "qwed[server]"
 ```
+
+With Python 3.10 or 3.11, also remove setuptools from the virtual environment. The server checks Python's startup files and refuses to start while the one that setuptools adds, `distutils-precedence.pth`, is there:
+
+```bash
+pip uninstall -y setuptools
+```
+
+To keep setuptools, allow that file by its digest. See [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities).
 
 ---
 
@@ -210,11 +218,18 @@ Once your integration is working:
 
 ### `qwed init` prints "Failed to start local server"
 
-Check that `.env` in the current folder has a `QWED_CORS_ORIGINS` line, then run `qwed init` again. To see the server's own error, start it by hand:
+`qwed init` doesn't show why the server stopped. Start the server by hand to see its error:
 
 ```bash
 python -m uvicorn qwed_new.api.main:app --port 8000
 ```
+
+| Error | What to do |
+| --- | --- |
+| `QWED_CORS_ORIGINS must be configured` | Add the `QWED_CORS_ORIGINS` line to `.env` in the current folder |
+| `Environment integrity verification failed` | With Python 3.10 or 3.11, remove setuptools as in [Step 1](#step-1-install-the-server). For any other file that the error names, see [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities) |
+
+If the server starts by hand without an error, stop it and run `qwed init` again.
 
 ### The SDK can't connect
 
