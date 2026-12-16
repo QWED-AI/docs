@@ -1,8 +1,8 @@
 ---
 sidebar_position: 1
-title: "QWED Infra: verification for Terraform, IAM, and Kubernetes"
+title: "QWED Infra: verification for Terraform and IAM"
 sidebarTitle: "Overview"
-description: "QWED Infra applies formal verification to infrastructure as code — Terraform, AWS IAM, Kubernetes, costs, and release boundaries — before agents deploy."
+description: "QWED Infra checks AWS IAM policies, network reachability, cloud costs and Python release packages with deterministic guards before agents deploy."
 ---
 
 **Deterministic verification for infrastructure as code (IaC).**
@@ -10,9 +10,9 @@ description: "QWED Infra applies formal verification to infrastructure as code �
 ![Verified by QWED](https://img.shields.io/badge/Verified_by-QWED-00C853?style=flat&logo=checkmarx)
 ![PyPI](https://img.shields.io/pypi/v/qwed-infra?color=blue)
 
-`qwed-infra` is a Python library (v0.4.0) that mathematically proves the security and compliance of infrastructure definitions (Terraform, AWS IAM, Kubernetes). It uses **formal methods (Z3 solver)**, **graph theory**, and **deterministic arithmetic** to do so without ML, heuristics, or confidence scores.
+`qwed-infra` is a Python library (v0.4.0) with four deterministic guards. They check access in AWS IAM policies (**Z3 solver**), network reachability (**graph theory**), estimated cost against a budget (**decimal arithmetic**), and Python packages before release. Each verdict covers only the question its guard answers. It doesn't show that your infrastructure as a whole is secure or compliant.
 
-It prevents AI agents (like Devin or Copilot Workspace) from deploying insecure, non-compliant, or expensive infrastructure by verifying configuration *before* deployment.
+Run the guards *before* deployment to check what an AI agent (like Devin or Copilot Workspace) wrote. A verdict answers the question you ask, and `VERIFIED` doesn't always mean safe. For example, `NetworkGuard` returns `VERIFIED` when the internet can reach a subnet on the port you name, which may be what you want to prevent. Decide what each answer means for your deployment.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ graph TD
     E --> H
     G --> H
     H --> I{"proof_ref present?"}
-    I -->|Yes| J[Authoritative - admit for deploy]
+    I -->|Yes| J[Authoritative - use in your deploy decision]
     I -->|No| K[Non-authoritative - block]
 ```
 
