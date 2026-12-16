@@ -92,33 +92,40 @@ result.verified == False  # But should be True
 
 ---
 
-## Quota issues
+## Rate limit issues
 
-### Problem: "Quota exceeded"
+### Problem: HTTP 429 "rate limit exceeded"
 
-**Symptoms:**
+**Symptoms:** The server answers `429 Too Many Requests` with a `Retry-After` header. `QWEDClient.verify_math()` then raises `httpx.HTTPStatusError`.
 
-```python
-QuotaExceededError: API quota exceeded
+```json
+{"detail": "API key rate limit exceeded. Try again in 42 seconds."}
 ```
 
 **Solutions:**
 
-1. **Check quota status:**
+1. **Wait for the time in `Retry-After`, then send the request again:**
    ```python
-   status = client.get_quota_status()
-   print(f"Used: {status.used}, Remaining: {status.remaining}")
+   import time
+   import httpx
+
+   def verify_math_with_retry(client, expression, attempts=3):
+       for attempt in range(attempts):
+           try:
+               return client.verify_math(expression)
+           except httpx.HTTPStatusError as error:
+               if error.response.status_code != 429 or attempt == attempts - 1:
+                   raise
+               time.sleep(max(1, int(error.response.headers.get("Retry-After", "60"))))
    ```
-2. **Upgrade plan:**
-   - Visit [https://qwedai.tech/pricing](https://qwedai.tech/pricing)
-   - Contact sales for enterprise
-3. **Implement rate limiting:**
-   ```python
-   from time import sleep
-   for query in queries:
-       result = client.verify(query)
-       sleep(0.1)  # 10 req/sec max
-   ```
+2. **Raise the limit on your server.** You run the QWED server, so you set its limits. Set these environment variables and restart it:
+
+   | Variable | Default | Limit |
+   | --- | --- | --- |
+   | `QWED_RATE_LIMIT_PER_KEY` | `100` | Requests per minute for each API key |
+   | `QWED_RATE_LIMIT_GLOBAL` | `1000` | Requests per minute for all keys together |
+
+   Each server process keeps its own count for these two limits.
 
 ---
 
@@ -150,7 +157,6 @@ QuotaExceededError: API quota exceeded
 | --- | --- | --- |
 | `AUTH_001` | Invalid API key | Check/regenerate key |
 | `AUTH_002` | Expired key | Renew API key |
-| `QUOTA_001` | Quota exceeded | Upgrade plan |
 | `TIMEOUT_001` | Request timeout | Increase timeout |
 | `VALIDATION_001` | Invalid input | Check input format |
 
