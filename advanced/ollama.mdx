@@ -50,122 +50,66 @@ ollama serve
 # Server runs on http://localhost:11434
 ```
 
-### Step 4: install QWED
+### Step 4: use QWED with Ollama
+
+**Option A: the QWED server**
+
+QWED uses the model only to translate natural-language and logic requests. Install and set up the server as in [Getting started](/integration/getting-started), then set these in its `.env` and restart it:
 
 ```bash
-pip install qwed
-```
-
-### Step 5: use QWED with Ollama
-
-**Option A: Backend Server** (Recommended)
-
-```bash
-# terminal 1: Configure backend to use Ollama
-cp .env.example .env
-
-# Edit .env:
-echo "ACTIVE_PROVIDER=openai" >> .env
-echo "OPENAI_BASE_URL=http://localhost:11434/v1" >> .env
-echo "OPENAI_API_KEY=ollama" >> .env
-echo "OPENAI_MODEL=llama3" >> .env
-
-# Start backend
-python -m qwed_api
+ACTIVE_PROVIDER=ollama
+OLLAMA_BASE_URL=http://localhost:11434/v1
+OLLAMA_MODEL=llama3
 ```
 
 ```python
-# terminal 2: Use QWED SDK
-from qwed import QWEDClient
+import os
+
+from qwed_sdk import QWEDClient
 
 client = QWEDClient(
-    api_key="qwed_local",
-    base_url="http://localhost:8000"
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
 )
 
-result = client.verify("What is 2+2?")
-print(result.verified)  # True
-print(result.value)  # 4
+result = client.verify("What is 2+2?")  # Ollama translates the question
+print(result.status)
+print(result.is_verified)  # False: nothing checks the translation
+
+result = client.verify_math("2+2=4")  # Calls no model
+print(result.is_verified)  # True
 ```
 
-**Option B: QWEDLocal** (Coming in v2.1.0)
+**Option B: `QWEDLocal`, without a server**
 
 ```python
-from qwed import QWEDLocal
+from qwed_sdk import QWEDLocal
 
 client = QWEDLocal(
     base_url="http://localhost:11434/v1",
     model="llama3",
-    api_key="ollama"  # Dummy key
 )
 
-result = client.verify("Calculate factorial of 5")
-print(result.verified)  # True
-print(result.value)  # 120
+result = client.verify_math("What is the factorial of 5?")
+print(result.value)
+print(result.verified)  # False: the model wrote both the answer and the check
 ```
+
+See [QWEDLocal](/advanced/qwed-local) for what its results mean.
 
 ---
 
 ## Supported models
 
-QWED works with any Ollama model! Tested with:
+QWED works with any model that Ollama serves. The translation quality depends on the model, so test yours. Some examples:
 
-| Model | Size | Best For | Speed |
-| --- | --- | --- | --- |
-| **llama3** | 8B | General use, best accuracy | ⚡⚡⚡ |
-| **mistral** | 7B | Fast, good quality | ⚡⚡⚡⚡ |
-| **phi3** | 3.8B | Low memory, decent accuracy | ⚡⚡⚡⚡⚡ |
-| **codellama** | 7B | Code verification | ⚡⚡⚡ |
-| **gemma** | 7B | Google's model | ⚡⚡⚡ |
-
----
-
-## Complete example
-
-```python
-from qwed import QWEDClient
-
-client = QWEDClient(
-    api_key="qwed_local",
-    base_url="http://localhost:8000"  # Your QWED backend
-)
-
-# Math verification
-result = client.verify_math(
-    query="What is the derivative of x^2?",
-    llm_output="2x"
-)
-print(f"✅ Verified: {result.verified}")
-print(f"📊 Evidence: {result.evidence}")
-
-# Logic verification
-result = client.verify_logic(
-    query="If A implies B, and B implies C, does A imply C?",
-    llm_output="Yes"
-)
-print(f"✅ Valid: {result.verified}")
-
-# Code security
-result = client.verify_code(
-    code='user_input = request.GET["q"]; eval(user_input)',
-    language="python"
-)
-print(f"🚨 Blocked: {result.blocked}")
-print(f"⚠️ Vulnerabilities: {result.vulnerabilities}")
-```
-
----
-
-## Cost comparison
-
-| Setup | Monthly Cost | Best For |
-| --- | --- | --- |
-| **Ollama (Local)** | \$0 💚 | Students, hobbyists, privacy |
-| **OpenAI GPT-4o-mini** | ~\$5-10 | Startups, quick prototypes |
-| **Anthropic Claude** | ~\$20-50 | Production, best accuracy |
-| **OpenAI GPT-4** | ~\$50-100 | Enterprises, critical systems |
-
-With Ollama, verification has no per-call cost beyond local compute.
+| Model | Size |
+| --- | --- |
+| `llama3` | 8B |
+| `mistral` | 7B |
+| `phi3` | 3.8B |
+| `codellama` | 7B |
+| `gemma` | 7B |
 
 ---
 

@@ -65,29 +65,11 @@ client.verify_math("2+2")  # Reads the cached answer
 
 ### 2. Async verification
 
-```python
-import asyncio
+See [Async processing](/integration/production#2-async-processing) for an example with `QWEDAsyncClient`.
 
-async def verify_batch(items):
-    tasks = [client.verify_async(item) for item in items]
-    return await asyncio.gather(*tasks)
+### 3. Batch requests
 
-# Runs independent verifications concurrently
-```
-
-### 3. Selective engines
-
-```python
-# Only enable engines you need
-client = QWEDClient(engines=["math", "code"])  # Faster startup
-```
-
-### 4. Timeout tuning
-
-```python
-# Reduce timeout for simple operations
-result = engine.verify_math(expr, timeout_ms=1000)  # 1s max
-```
+One `verify_batch()` request takes up to 100 items. See [Rate limits](/api/rate-limits#2-send-a-batch).
 
 ---
 

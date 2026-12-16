@@ -1,293 +1,80 @@
 ---
 title: "Integration overview"
-description: "Learn the correct QWED integration pattern: route LLM calls through QWED so DSL enforcement, guard evaluation, and verification receipts work end to end."
+description: "How an application uses QWED: state the claim your model made, let an engine decide it, and act only when the server admits the answer."
 ---
 
-> **TL;DR:** Don't call your LLM yourself. Let QWED handle it. ✅
+> **In short:** let your model produce a value, state the claim yourself, and act only on an answer that QWED admits.
 
----
+## The pattern
 
-## ⚠️ Common mistake
-
-**You might think:**
-
-
-
-### ❌ DON'T DO THIS:
+1. Your application gets a value, some code or a query from a model.
+2. It states the claim and sends it to the engine for that kind of claim.
+3. The engine decides it. The maths, code and SQL engines call no model.
+4. Your application acts only when the server admits the answer.
 
 ```python
-# ❌ WRONG!
-import openai
-from qwed import QWEDClient
+import os
 
-# Calling LLM yourself
-response = openai.ChatCompletion.create(...)
+from qwed_sdk import QWEDClient
 
-# Then trying to verify
-qwed.verify(response.content)  # TOO LATE!
+client = QWEDClient(
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
+)
+
+value = "30"  # From your model, for "What is 15% of 200?"
+
+result = client.verify_math(f"200 * 15 / 100 = {value}")
+if result.is_verified:
+    print("Use", value)
+else:
+    print("Don't use it:", result.status)
 ```
 
-**Why this fails:**
-- 🚫 No control over LLM prompts
-- 🚫 No DSL enforcement  
-- 🚫 Vulnerable to prompt injection
-- 🚫 Can't guarantee structured output
+To run the server and create a key, see [Getting started](/integration/getting-started).
 
----
+## What each side decides
 
-## ✅ Correct approach
+```text
+Your model (untrusted)            QWED server (you run it)
+  "15% of 200 is 30"
+          │
+          ▼
+Your application states the claim
+  200 * 15 / 100 = 30  ─────────▶  Maths engine: SymPy
+                                        │
+  act, or don't  ◀──────────────  status + admission + proof_ref
+```
 
+| Claim | Method | Engine |
+| --- | --- | --- |
+| Maths, with `=` | `verify_math()` | SymPy |
+| Code is safe to run | `verify_code()` | Code analysis |
+| A query against a schema | `verify_sql()` | SQLGlot |
 
+## Read the result
 
-### ✅ DO THIS:
+| Field | Use |
+| --- | --- |
+| `is_verified` | `True` only when the server admits the answer. Act on this one |
+| `status` | `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`. A claim proven false, or code proven unsafe, is `VERIFIED` too |
+| `result` | The server's full answer, with the reason in `developer_fields` |
 
 ```python
-# ✅ CORRECT!
-from qwed import QWEDClient
+result = client.verify_math("2 + 2 = 5")
+print(result.status)       # VERIFIED: proven false
+print(result.is_verified)  # False
 
-qwed = QWEDClient(api_key="qwed_...")
-
-# Just call QWED directly
-result = qwed.verify("Is 2+2 equal to 4?")
-
-print(result.verified)  # True ✅
+result = client.verify_code("eval(user_input)", language="python")
+print(result.is_verified)  # False
 ```
 
-**Why this works:**
-- ✅ QWED controls LLM internally
-- ✅ Structured prompts ensure DSL output
-- ✅ Formal verification layer active
-- ✅ Deterministic results
+## Natural-language questions
 
----
+`client.verify("Is 2+2 equal to 4?")` sends the question to your model provider, which translates it into an expression. QWED verifies the expression. Nothing checks that the expression means what you asked, so the server never admits the answer, and `is_verified` is always `False`. Use it as a signal, not as a verification.
 
-## How QWED works
+## Next steps
 
-
-
-### Step-by-step
-
-```
-1️⃣ Your Code
-    │
-    ├─→ "Is 15% of 200 equal to 30?"
-    │
-    ▼
-2️⃣ QWED API Gateway
-    │
-    ├─→ Sends to LLM (with special prompts)
-    │   ├─→ LLM extracts: "15% × 200 = 30"
-    │   └─→ Returns structured data
-    │
-    ├─→ Sends to Formal Verifiers
-    │   ├─→ SymPy calculates: 0.15 × 200 = 30
-    │   └─→ Verification: ✅ MATCH
-    │
-    ▼
-3️⃣ Deterministic Result
-    │
-    └─→ {verified: true, evidence: {...}}
-```
-
----
-
-## 📖 Quick start examples
-
-### 1️⃣ Math verification
-
-```python
-from qwed import QWEDClient
-
-client = QWEDClient(api_key="your_key")
-
-# ✅ Natural language input
-result = client.verify("Is 2+2 equal to 5?")
-
-# What happens inside QWED:
-# 📝 LLM extracts: "2+2=5"
-# 🔬 SymPy verifies: 2+2 = 4 (not 5!)
-# ❌ Returns: verified=False
-
-print(result.verified)  # False
-print(result.reason)    # "Expected 4, got 5"
-print(result.evidence)  # {"calculated": 4, "claimed": 5}
-```
-
-**Visual Flow:**
-```
-User Query → QWED → [LLM: "2+2=5"] → [SymPy: 4≠5] → ❌ Failed
-```
-
----
-
-### 2️⃣ Code security
-
-```python
-dangerous_code = """
-def get_user(username):
-    query = f"SELECT * FROM users WHERE name='{username}'"
-    return db.execute(query)
-"""
-
-result = client.verify_code(dangerous_code, language="python")
-
-# What happens inside QWED:
-# 📝 LLM identifies: String interpolation in SQL
-# 🔬 AST parser finds: User input in query
-# 🚫 Security engine: SQL INJECTION RISK
-# ❌ Returns: blocked=True
-
-print(result.blocked)  # True 🚫
-print(result.vulnerabilities)  # ["SQL Injection"]
-print(result.severity)  # "HIGH"
-```
-
-**Visual Flow:**
-```
-Code → QWED → [LLM: Detects SQL] → [AST: f-string in query] → 🚫 BLOCKED
-```
-
----
-
-## 🎨 Visual comparison
-
-### Traditional LLM call
-
-```
-┌─────────────┐
-│  Your App   │
-└──────┬──────┘
-       │ "Calculate 2+2"
-       ▼
-┌─────────────┐
-│  GPT-4 API  │ 🎲 Random output
-└──────┬──────┘
-       │ "2 + 2 = 5"  ❌ WRONG!
-       ▼
-┌─────────────┐
-│  Your App   │ 💥 Uses wrong answer
-└─────────────┘
-```
-
-### QWED call
-
-```
-┌─────────────┐
-│  Your App   │
-└──────┬──────┘
-       │ "Calculate 2+2"
-       ▼
-┌─────────────────────────────┐
-│         QWED API             │
-│  ┌──────┐       ┌─────────┐ │
-│  │ LLM  │──────▶│ SymPy   │ │
-│  └──────┘       └────┬────┘ │
-│   "2+2=4"           │ Verify │
-│                     ▼        │
-│              ✅ VERIFIED     │
-└──────────────────┬───────────┘
-                   │ "4" ✅
-                   ▼
-           ┌─────────────┐
-           │  Your App   │ ✅ Correct!
-           └─────────────┘
-```
-
----
-
-## 🔐 Understanding the security model
-
-### The trust boundary
-
-```
-╔══════════════════════════════════════╗
-║            UNTRUSTED ZONE            ║
-║  ┌────────────────────────────────┐  ║
-║  │   LLM (OpenAI/Anthropic/etc)   │  ║
-║  │   • Can hallucinate            │  ║
-║  │   • Non-deterministic          │  ║
-║  │   • Prompt-injectable          │  ║
-║  └────────────────────────────────┘  ║
-╚════════════════╤═════════════════════╝
-                 │ Structured Output (DSL)
-                 ▼
-╔══════════════════════════════════════╗
-║           TRUSTED ZONE               ║
-║  ┌────────────────────────────────┐  ║
-║  │   Formal Verifiers             │  ║
-║  │   • SymPy (Math)               │  ║
-║  │   • Z3 (Logic)                 │  ║
-║  │   • AST (Code)                 │  ║
-║  │   • SQLGlot (SQL)              │  ║
-║  └────────────────────────────────┘  ║
-╚══════════════════════════════════════╝
-```
-
-**Key point:** QWED routes LLM output through the trust boundary for formal verification.
-
----
-
-## 🎯 Do's and don'ts
-
-### ✅ DO:
-
-```python
-# ✅ Call QWED directly
-result = qwed.verify("Calculate 15% of 200")
-
-# ✅ Use natural language
-result = qwed.verify("Is the square root of 16 equal to 4?")
-
-# ✅ Let QWED handle LLM internally
-result = qwed.verify_code(untrusted_code, language="python")
-
-# ✅ Trust the verification results
-if result.verified:
-    use_output(result.value)
-```
-
-### ❌ DON'T:
-
-```python
-# ❌ Call LLM yourself first
-llm_output = openai.chat(...) 
-qwed.verify(llm_output)  # TOO LATE!
-
-# ❌ Try to bypass QWED's LLM
-result = qwed.verify_math("2+2", skip_llm=True)  # No such option
-
-# ❌ Mix QWED calls with direct LLM calls
-llm_result = gpt4.complete(...)
-qwed_result = qwed.verify(...)  # Inconsistent!
-
-# ❌ Assume LLM output is correct
-value = llm.generate("Calculate...")
-use_value_directly(value)  # DANGEROUS!
-```
-
----
-
-## 🎉 Quick summary
-
-### Remember these 3 things
-
-1. **❌ Don't call LLM yourself**  
-   Let QWED handle it internally
-
-2. **✅ Call QWED directly**  
-   Use natural language queries
-
-3. **🔒 Trust the verification**  
-   QWED uses formal methods, not guessing
-
-### One-line integration
-
-```python
-result = QWEDClient(api_key="...").verify("Your question here")
-```
-
-That's it.
-
----
-
-*See the [full integration guide](/advanced/integration-guide) for framework integrations and debugging.*
+- [Common pitfalls](/integration/common-pitfalls)
+- [Test your integration](/integration/testing)
+- [Integration guide](/advanced/integration-guide) for frameworks
