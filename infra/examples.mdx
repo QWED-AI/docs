@@ -245,12 +245,18 @@ For a `qwed-infra` guard's `to_verification_context()`, a `VERIFIED` result with
 
 The system that receives a document must check it before it acts. Check the structure first, then the decision, the proof reference and the attestation. If any of them fails, reject the document.
 
+A valid signature alone isn't enough, because a token for another document is also valid. Compare the token's hashes with this document's statement and evidence, and check that the statement is the one you expect for this operation.
+
 ```python
+import hashlib
+
 from qwed_infra.attestation import get_attestation_service
 from qwed_infra.verification_context import is_valid_document, resolve_document_proof_ref
 
 document = doc.to_dict()  # JSON-serializable dict
 token = attestation.token  # the attestation minted alongside the document
+# The claim this operation needs, from your own code, never from the document
+expected_statement = "Traffic from internet to public-subnet on port 80 is safe"
 
 if not is_valid_document(document):
     raise ValueError("Invalid VC document — reject")
@@ -271,10 +277,25 @@ if admission == "ADMIT":
     if not ok:
         raise PermissionError(f"Attestation verification failed: {error} — reject")
 
+    # The token must belong to THIS document, and the document to this operation
+    statement = document["object"]["formal_statement"]
+    payload = document["context"]["evidence"]["payload"]
+    qwed = claims["qwed"]
+    query_hash = "sha256:" + hashlib.sha256(statement.encode("utf-8")).hexdigest()
+    if (
+        statement != expected_statement
+        or qwed["result"]["status"] != "VERIFIED"
+        or qwed["query_hash"] != query_hash
+        or qwed["proof_hash"] != payload["diagnostic_proof_ref"]
+    ):
+        raise PermissionError("Attestation is for another claim — reject")
+
     # ... proceed with the gated operation ...
 else:
     raise PermissionError(f"Verification denied ({document['verdict']}) — reject")
 ```
+
+The token signs the statement and the diagnostic proof reference. It doesn't sign the other fields of the document, such as `developer_fields`, so don't base a decision on those alone. The service checks tokens with the key of its own process, so run this check in the process that created the attestation.
 
 VC evidence can contain sensitive infrastructure, policy, or cost data. Apply your own access control, redaction, and retention rules when storing or forwarding documents.
 
