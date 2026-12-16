@@ -20,7 +20,7 @@ Older changelog entries. See [Changelog](/changelog) for recent releases. The li
 - **Tenant scoping with `404`.** `GET /admin/compliance/verify/{log_id}` and `POST /admin/keys/rotate` return `404 Not Found` for an ID in another organization, without revealing that it exists.
 - **Key rotation rules.** Members can rotate only their own keys. Owners and admins can rotate other users' keys only when the key owner doesn't hold a higher role. Revoked or inactive keys return `404 Not Found`. The new secret is returned only for a key in the caller's organization.
 
-See [Admin endpoints](/api/endpoints#admin-endpoints).
+See [Admin endpoints](/api/admin-endpoints#admin-endpoints).
 
 ---
 
@@ -509,7 +509,7 @@ See [API key format](/api/authentication#api-key-format) for patterns, checksum 
 
 ### What changed
 
-- **New public endpoint.** `POST /webhooks/secret-scanning` accepts a JSON array of leaked-token matches, verifies the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers against GitHub's published signing keys, and hands verified batches to the revocation sink in the background. See [`POST /webhooks/secret-scanning`](/api/endpoints#post-%2Fwebhooks%2Fsecret-scanning) for the full request/response contract.
+- **New public endpoint.** `POST /webhooks/secret-scanning` accepts a JSON array of leaked-token matches, verifies the `Github-Public-Key-Identifier` and `Github-Public-Key-Signature` headers against GitHub's published signing keys, and hands verified batches to the revocation sink in the background. See [`POST /webhooks/secret-scanning`](/api/admin-endpoints#post-%2Fwebhooks%2Fsecret-scanning) for the full request/response contract.
 - **Raw-body signature verification.** The signature is verified over the exact bytes received; the body is never re-serialized. Nothing in the payload is parsed or logged until the signature is proven genuine.
 - **P-256 pinning at key-load.** Signing keys are pinned to `secp256r1` when the PEM is loaded, so a future keys-list entry on another curve is dropped at load rather than silently trusted at verify time.
 - **6-hour key cache with rotation retry.** Signing keys are cached in-process for 6 hours with an `ETag`-conditional refetch. On an unknown `key_identifier`, QWED refetches the list exactly once (throttled to one forced refetch per 60 s after a success, 10 s after a failure) and retries. A dead or throttled key service fails closed to `503`.
