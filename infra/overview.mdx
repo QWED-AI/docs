@@ -2,7 +2,7 @@
 sidebar_position: 1
 title: "QWED Infra: verification for Terraform and IAM"
 sidebarTitle: "Overview"
-description: "QWED Infra applies formal verification to infrastructure as code — Terraform, AWS IAM, costs, and release boundaries — before agents deploy."
+description: "QWED Infra checks AWS IAM policies, network reachability, cloud costs and Python release packages with deterministic guards before agents deploy."
 ---
 
 **Deterministic verification for infrastructure as code (IaC).**
@@ -10,9 +10,9 @@ description: "QWED Infra applies formal verification to infrastructure as code �
 ![Verified by QWED](https://img.shields.io/badge/Verified_by-QWED-00C853?style=flat&logo=checkmarx)
 ![PyPI](https://img.shields.io/pypi/v/qwed-infra?color=blue)
 
-`qwed-infra` is a Python library (v0.4.0) that mathematically proves the security and compliance of infrastructure definitions (Terraform, AWS IAM). It uses **formal methods (Z3 solver)**, **graph theory**, and **deterministic arithmetic** to do so without ML, heuristics, or confidence scores.
+`qwed-infra` is a Python library (v0.4.0) with four deterministic guards. They check access in AWS IAM policies (**Z3 solver**), network reachability (**graph theory**), estimated cost against a budget (**decimal arithmetic**), and Python packages before release. Each verdict covers only the question its guard answers. It doesn't show that your infrastructure as a whole is secure or compliant.
 
-It prevents AI agents (like Devin or Copilot Workspace) from deploying insecure, non-compliant, or expensive infrastructure by verifying configuration *before* deployment.
+Run the guards *before* deployment, and deploy what an AI agent (like Devin or Copilot Workspace) wrote only when they admit it.
 
 ## Architecture
 
