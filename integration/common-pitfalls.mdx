@@ -173,43 +173,33 @@ result = qwed.verify("malformed input!!!@#$")
 ### Why it's wrong
 
 - Network failures happen
-- API quotas exist
+- The server has rate limits
 - Invalid input exists
 
 ### The fix
 
 ```python
 # ✅ PROPER ERROR HANDLING!
-from qwed.exceptions import (
-    AuthenticationError,
-    ValidationError,
-    TimeoutError,
-    QuotaExceededError
-)
+import httpx
 
 try:
-    result = qwed.verify("your query")
-    
-    if result.verified:
-        use_result(result.value)
+    result = client.verify_math("2+2=4")
+except httpx.HTTPStatusError as error:
+    if error.response.status_code == 401:
+        logger.error("Invalid API key")
+    elif error.response.status_code == 429:
+        logger.warning("Rate limited, retry after %s s", error.response.headers.get("Retry-After"))
     else:
-        handle_failed_verification(result.reason)
-        
-except AuthenticationError:
-    logger.error("Invalid API key")
-    notify_admin("QWED authentication failed")
-    
-except QuotaExceededError:
-    logger.warning("QWED quota exceeded")
-    use_fallback_method()
-    
-except TimeoutError:
-    logger.warning("QWED timeout")
-    retry_with_backoff()
-    
-except ValidationError as e:
-    logger.error(f"Invalid input: {e}")
-    sanitize_and_retry()
+        logger.error("QWED returned HTTP %s", error.response.status_code)
+    handle_failed_verification()
+except httpx.RequestError as error:  # Timeouts and connection failures
+    logger.warning("QWED request failed: %s", error)
+    handle_failed_verification()
+else:
+    if result.is_verified:
+        use_result(result)
+    else:
+        handle_failed_verification()
 ```
 
 ---

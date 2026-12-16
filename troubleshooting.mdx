@@ -36,25 +36,7 @@ client = QWEDClient(api_key="qwed_your_key\n")
 Error: 429 Too Many Requests
 ```
 
-**Solution:**
-- Free tier: 100 requests/minute
-- Pro tier: 1,000 requests/minute
-- Enterprise: Unlimited
-
-```python
-from qwed_sdk import QWEDClient
-import time
-
-client = QWEDClient()
-
-# Implement backoff
-for attempt in range(3):
-    try:
-        result = client.verify("2+2=4")
-        break
-    except RateLimitError:
-        time.sleep(2 ** attempt)
-```
+**Solution:** Wait for the number of seconds in the `Retry-After` header, then send the request again. You set the limits on the server you run: by default, 100 requests per minute for each API key and 1,000 for all keys together. See [Rate limit issues](/integration/troubleshooting#rate-limit-issues) for a retry example and the settings.
 
 ---
 
