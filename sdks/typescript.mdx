@@ -343,81 +343,62 @@ For `math` items, supply equality claims (e.g., `'x + x = 2*x'`) to receive proo
 
 The TypeScript SDK supports the QWED Agent API for registering AI agents and verifying their actions with per-tenant rate limiting and server-enforced security checks.
 
-### registerAgent(registration)
+### Register an agent
 
-Register an agent and receive credentials for subsequent verification calls.
+<Warning>`registerAgent()` in versions up to 17.0.2 sends a body that the server refuses with HTTP `422`. Register the agent with an HTTP request instead.</Warning>
 
 ```typescript
-const { agent_id, agent_token } = await client.registerAgent({
-  agent: {
-    name: 'research-assistant',
-    type: 'supervised',
-    principal_id: 'user-123',
-    framework: 'langchain',
-  },
-  permissions: {
-    allowed_engines: [VerificationType.Fact, VerificationType.Code],
-  },
-  budget: {
-    max_daily_cost_usd: 5.0,
-    max_requests_per_hour: 100,
-  },
+const response = await fetch('http://localhost:8000/agents/register', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-API-Key': process.env.QWED_API_KEY! },
+  body: JSON.stringify({ name: 'research-assistant', max_cost_per_day: 5.0 }),
 });
+if (!response.ok) {
+  throw new Error(`Registration failed: HTTP ${response.status}`);
+}
+const { agent_id, agent_token } = await response.json();
 ```
+
+The API key's owner must be an `owner` or `admin`. Store `agent_token`: the server shows it once. See [`POST /agents/register`](/api/endpoints#post-%2Fagents%2Fregister) for every field.
 
 ### verifyAgent(agentId, agentToken, query, options)
 
 <Info>Updated in v5.0.0</Info>
 
-Verify an agent action. Security checks (exfiltration detection and MCP poisoning) are enforced server-side and cannot be disabled by the client.
+Verify a question on behalf of an agent. Security checks (exfiltration detection and MCP poisoning) are enforced server-side and cannot be disabled by the client.
 
 <Warning>**Breaking change (v5.0.0):** The `checkExfiltration` and `checkMcpPoison` options have been removed. Exfiltration detection always runs. MCP poison detection runs automatically when you provide a `toolSchema`.</Warning>
 
-<Warning>**Breaking change (v5.0.0):** The `context` option with `conversationId` and `stepNumber` is now required. Requests without these fields are rejected with error code `QWED-AGENT-CTX-001`.</Warning>
-
 ```typescript
-const response = await client.verifyAgent(
-  agent_id,
-  agent_token,
-  'Summarize the Q3 revenue report',
-  {
-    provider: 'openai',
-    context: {
-      conversationId: 'conv_abc123',
-      stepNumber: 1,
-    },
-    toolSchema: {
-      name: 'fetch_report',
-      description: 'Fetch quarterly report data',
-    },
-  }
-);
+import { isAdmitted, parseVerificationResponse } from '@qwed-ai/sdk';
 
-console.log(response.decision);  // "APPROVED" | "DENIED" | "CORRECTED"
-console.log(response.verification?.risk_level);  // "low"
-console.log(response.budget_remaining);
+const answer = await client.verifyAgent(agent_id, agent_token, 'What is 15% of 200?', {
+  provider: 'openai',
+  toolSchema: {
+    name: 'fetch_report',
+    description: 'Fetch quarterly report data',
+  },
+});
+
+// The server answers with a verification result, not with the declared AgentVerificationResponse
+const result = parseVerificationResponse(answer);
+console.log(result.status);
+console.log(isAdmitted(result));  // false: nothing checks the model's translation of the question
 ```
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `agentId` | `number` | — | Agent ID from registration |
-| `agentToken` | `string` | — | Agent token from registration |
-| `query` | `string` | — | The action or query to verify |
-| `options.context` | `object` | — | Action context (required in v5.0.0) |
-| `options.context.conversationId` | `string` | — | Unique conversation/session identifier |
-| `options.context.stepNumber` | `number` | — | Monotonically increasing step counter (>= 1) |
-| `options.provider` | `string` | — | LLM provider name |
-| `options.toolSchema` | `object` | — | MCP tool definition — triggers server-side `MCPPoisonGuard` inspection |
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `agentId` | `number` | Agent ID from registration |
+| `agentToken` | `string` | Agent token from registration |
+| `query` | `string` | The question to verify |
+| `options.provider` | `string` | LLM provider name |
+| `options.toolSchema` | `object` | MCP tool definition. The server's `MCPPoisonGuard` inspects it |
 
-### getAgentBudget(agentId, agentToken)
-
-Check the remaining budget for a registered agent.
-
-```typescript
-const budget = await client.getAgentBudget(agent_id, agent_token);
-console.log(budget.cost.current_daily_usd);
-console.log(budget.requests.max_per_hour);
-```
+<Warning>
+- The method's declared type has `decision`, `verification` and `budget_remaining`. The server sends none of them.
+- The method and the server's route take no conversation ID or step number, so they don't detect replays or loops.
+- `getAgentBudget()` fails with HTTP `404`: the server has no budget route. Read the day's cost with [`GET /agents/{agent_id}/activity`](/api/endpoints#get-%2Fagents%2F%2Factivity).
+</Warning>
 
 ## IRAC audit fields
 
@@ -525,15 +506,17 @@ enum Admission {
 import { QWEDError, QWEDAuthError, QWEDRateLimitError } from '@qwed-ai/sdk';
 
 try {
-  const result = await client.verify('test');
+  const result = await client.verifyMath('2 + 2 = 4');
 } catch (error) {
   if (error instanceof QWEDRateLimitError) {
     console.log(error.retryAfter);  // seconds until retry
   } else if (error instanceof QWEDAuthError) {
     console.log('Invalid API key');
   } else if (error instanceof QWEDError) {
-    console.log(error.code);     // "QWED-001"
-    console.log(error.message);  // "Verification failed"
+    console.log(error.code);        // such as "HTTP-400" or "QWED-SYS-001" (no connection)
+    console.log(error.statusCode);  // such as 400
   }
 }
 ```
+
+See [Errors](/api/errors#typescript) for every code.
