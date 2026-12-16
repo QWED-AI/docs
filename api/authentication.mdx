@@ -48,7 +48,7 @@ QWED API keys use a fixed prefix followed by a fixed-length body. The prefix tel
 |--------|------|
 | `qwed_live_` | Production API key (v2 or legacy v1 body) |
 | `qwed_test_` | Non-production test/sandbox key |
-| `qwed_agent_` | Agent token |
+| `agent_` | Agent token |
 
 ### Production key versions
 
@@ -115,7 +115,7 @@ On regex engines without lookaround support (for example, RE2), use an explicit 
 (?:^|[^A-Za-z0-9_-])(qwed_live_[A-Za-z0-9_-]{43})(?:[^A-Za-z0-9_-]|$)
 ```
 
-The registered pattern names are `QWED_LIVE_API_KEY` (v2) and `QWED_LIVE_API_KEY_V1` (v1). QWED receives signed leak reports for these patterns at [`POST /webhooks/secret-scanning`](/api/endpoints#post-%2Fwebhooks%2Fsecret-scanning).
+The registered pattern names are `QWED_LIVE_API_KEY` (v2) and `QWED_LIVE_API_KEY_V1` (v1). QWED receives signed leak reports for these patterns at [`POST /webhooks/secret-scanning`](/api/admin-endpoints#post-%2Fwebhooks%2Fsecret-scanning).
 
 ### Masking keys
 
@@ -143,7 +143,7 @@ As of v7.2, QWED stores API keys as HMAC-SHA256 lookup digests keyed by a dedica
 **Breaking change.** There is no legacy fallback: API keys issued before v7.2 no longer authenticate and return `401 Unauthorized`. Each key must be re-issued once. The old raw key is never required:
 
 - **Portal or API:** sign in with your email and password to get a JWT, then call `POST /auth/api-keys` to mint a new key. This path needs no API key.
-- **Rotation by key ID:** call [`POST /admin/keys/rotate`](/api/endpoints#post-%2Fadmin%2Fkeys%2Frotate) with the key's ID, authenticated with an already-working key in the same organization or, from v9.0.0, a [signed-in session](/api/endpoints#session-sign-in-for-admin-endpoints). Members can rotate only their own keys. Owners and admins can also rotate other users' keys, unless the key owner holds a higher role. Revoked or inactive keys can't be rotated. Rotation is atomic: it mints at most one replacement key, even when several rotations of the same key run concurrently. Rotating a key that is already inactive mints nothing and returns `404 Not Found`.
+- **Rotation by key ID:** call [`POST /admin/keys/rotate`](/api/admin-endpoints#post-%2Fadmin%2Fkeys%2Frotate) with the key's ID, authenticated with an already-working key in the same organization or, from v9.0.0, a [signed-in session](/api/admin-endpoints#session-sign-in-for-admin-endpoints). Members can rotate only their own keys. Owners and admins can also rotate other users' keys, unless the key owner holds a higher role. Revoked or inactive keys can't be rotated. Rotation is atomic: it mints at most one replacement key, even when several rotations of the same key run concurrently. Rotating a key that is already inactive mints nothing and returns `404 Not Found`.
 
 ```bash
 # Before (pre-v7.2 key): now rejected
@@ -191,22 +191,39 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 Agent tokens are separate from API keys and are used for agent-specific endpoints.
 
 ```python
-# Register agent (requires API key auth)
-response = client.register_agent(name="MyBot", ...)
-agent_token = response["agent_token"]  # qwed_agent_...
+import os
 
-# Use agent token via X-Agent-Token header
-client.verify_action(
-    agent_id=response["agent_id"],
-    action={...}
+import httpx
+
+BASE_URL = "http://localhost:8000"
+
+# Register the agent. The API key's owner must be an owner or admin.
+response = httpx.post(
+    f"{BASE_URL}/agents/register",
+    headers={"X-API-Key": os.environ["QWED_API_KEY"]},
+    json={"name": "MyBot"},
 )
+response.raise_for_status()
+agent = response.json()
+
+# Use the agent's token in the X-Agent-Token header
+response = httpx.post(
+    f"{BASE_URL}/agents/{agent['agent_id']}/verify",
+    headers={"X-Agent-Token": agent["agent_token"]},
+    json={"query": "What is 2+2?"},
+    timeout=60,
+)
+response.raise_for_status()
+print(response.json()["admission"])
 ```
+
+`QWEDClient` has no agent methods.
 
 Agent tokens are passed via the `X-Agent-Token` header:
 
 ```bash
 curl -X POST http://localhost:8000/agents/42/verify \
-  -H "X-Agent-Token: qwed_agent_..." \
+  -H "X-Agent-Token: agent_..." \
   -H "Content-Type: application/json" \
   -d '{"query": "What is 2+2?"}'
 ```
@@ -217,7 +234,7 @@ QWED stores each agent token as an HMAC-SHA256 digest keyed with `QWED_API_KEY_L
 
 Tokens issued before this change keep working. At startup, after its fail-closed checks, the server hashes any agent token still stored in plain text, in place. You don't need to re-register agents.
 
-To replace a token, for example one whose plain text might remain in a database backup, call [`POST /agents/{agent_id}/token/reissue`](/api/endpoints#post-%2Fagents%2F%2Ftoken%2Freissue). QWED returns a new token and the old one stops working.
+To replace a token, for example one whose plain text might remain in a database backup, call [`POST /agents/{agent_id}/token/reissue`](/api/admin-endpoints#post-%2Fagents%2F%2Ftoken%2Freissue). QWED returns a new token and the old one stops working.
 
 <Warning>
 Agent token digests depend on `QWED_API_KEY_LOOKUP_SECRET`. Changing the secret invalidates every agent token as well as every API key. Re-issue agent tokens after changing it.
@@ -486,9 +503,9 @@ Each entry includes `verdict`, the verdict stored in the row's result, `admissio
 | `api_key_id` | ID (as a string) of the API key that authenticated the request. `null` for rows written from a signed-in user session, by `POST /audit/seed`, or by `POST /agents/{agent_id}/verify` (which authenticates with an agent token), and for rows written before QWED recorded it |
 | `verifier_version` | The QWED server version that wrote the row. `null` for rows written before QWED recorded it |
 | `latency_ms` | Whole milliseconds from the start of the HTTP request to when QWED began writing the audit row, before it waits for the append lock. It includes the verifier, any LLM call, and everything else before that point. QWED measures it itself and never reads it from the verifier's or caller's result. `null` for rows written outside an HTTP request and for rows written before QWED recorded it |
-| `engine_versions` | In releases after v15.0.1, the Python, SymPy, SQLGlot and z3-solver releases installed in the server process that wrote the row, as stored JSON text with sorted keys and no whitespace (keys `python`, `sqlglot`, `sympy`, `z3-solver`). An engine that isn't installed is `null` inside the text. QWED reads the releases from the process itself, never from the verifier's or caller's result. Every row from one process carries the same value, whether or not its route ran a given engine, so it doesn't say which engine decided the row. `null` for rows written before QWED recorded it |
+| `engine_versions` | From v16.0.0, the Python, SymPy, SQLGlot and z3-solver releases installed in the server process that wrote the row, as stored JSON text with sorted keys and no whitespace (keys `python`, `sqlglot`, `sympy`, `z3-solver`). An engine that isn't installed is `null` inside the text. QWED reads the releases from the process itself, never from the verifier's or caller's result. Every row from one process carries the same value, whether or not its route ran a given engine, so it doesn't say which engine decided the row. `null` for rows written before QWED recorded it |
 
-The entry hash covers `admission`, `api_key_id`, `verifier_version`, `latency_ms`, and `engine_versions`. Changing or clearing any of them on a stored row fails [integrity verification](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
+The entry hash covers `admission`, `api_key_id`, `verifier_version`, `latency_ms`, and `engine_versions`. Changing or clearing any of them on a stored row fails [integrity verification](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
 
 <Warning>
 `verdict` is not an admission decision. `VERIFIED` means the check ran to a proof, not that the claim holds. A disproven identity or code proven unsafe is `VERIFIED` with `status` `blocked`. Don't gate on `verdict` or `status`. Read `admission` for the decision the route made.
@@ -521,12 +538,12 @@ The response has the same `verdict`, `status`, `admission`, `api_key_id`, `verif
 | `entry_hash` | The row's own hash |
 | `previous_hash` | The hash of the previous row in your organization's chain. `null` for the first row of a chain segment |
 | `hmac_signature` | The row's HMAC-SHA256 signature under `QWED_AUDIT_SECRET_KEY` |
-| `proof_evidence` | In releases after v15.0.1, the exact text whose SHA-256 is the row's `proof_ref`, so you can rebuild the `proof_ref` from the row. QWED stores it only when it is at most 64,000 characters. `null` for rows without a `proof_ref`, for longer evidence, and for rows written before QWED recorded it |
-| `proof_evidence_chars` | In releases after v15.0.1, the length of that text in characters, recorded even when the text was too long to store. `null` for rows without a `proof_ref` and for rows written before QWED recorded it |
+| `proof_evidence` | From v16.0.0, the exact text whose SHA-256 is the row's `proof_ref`, so you can rebuild the `proof_ref` from the row. QWED stores it only when it is at most 64,000 characters. `null` for rows without a `proof_ref`, for longer evidence, and for rows written before QWED recorded it |
+| `proof_evidence_chars` | From v16.0.0, the length of that text in characters, recorded even when the text was too long to store. `null` for rows without a `proof_ref` and for rows written before QWED recorded it |
 
 The entry hash covers `proof_evidence` and `proof_evidence_chars`. Setting either on an older row, or changing or clearing either on a newer row, fails integrity verification. `GET /audit/logs` doesn't return these two fields.
 
-These fields identify the chain entry. To check that it is intact, call [`GET /admin/compliance/verify/{log_id}`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
+These fields identify the chain entry. To check that it is intact, call [`GET /admin/compliance/verify/{log_id}`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fverify%2F).
 
 ### GET /audit/export
 
@@ -545,7 +562,7 @@ curl --fail-with-body -D headers.txt -o audit.csv \
   "http://localhost:8000/audit/export?start=2026-10-01T00:00:00Z"
 ```
 
-The file has the same columns as [`GET /admin/compliance/export/csv`](/api/endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Engine Versions`, `Proof Evidence`, `Proof Evidence Chars`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, `Latency (ms)`, and `Engine Versions` are the stored values, as `verdict`, `admission`, `latency_ms`, and `engine_versions` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Proof Evidence` and `Proof Evidence Chars` are the stored `proof_evidence` and `proof_evidence_chars`, as on [`GET /audit/logs/{log_id}`](#get-%2Faudit%2Flogs%2F). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
+The file has the same columns as [`GET /admin/compliance/export/csv`](/api/admin-endpoints#csv-columns): `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Engine Versions`, `Proof Evidence`, `Proof Evidence Chars`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict`, `Admission`, `Latency (ms)`, and `Engine Versions` are the stored values, as `verdict`, `admission`, `latency_ms`, and `engine_versions` on [`GET /audit/logs`](#get-%2Faudit%2Flogs). `Proof Evidence` and `Proof Evidence Chars` are the stored `proof_evidence` and `proof_evidence_chars`, as on [`GET /audit/logs/{log_id}`](#get-%2Faudit%2Flogs%2F). `Domain` is the same value as `engine_used`. A value QWED didn't record is an empty cell, and no cell is truncated. QWED prefixes an apostrophe to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed, so spreadsheet software doesn't run it as a formula.
 
 Rows are newest first, ordered by timestamp and then by ID. The export holds at most the newest 1,000 rows. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`; CORS exposes it to browser clients on allowed origins.
 
@@ -555,11 +572,11 @@ Before this change, `GET /audit/export` wrote `is_verified` as `verified` or `bl
 
 ### GET /audit/checkpoint
 
-In releases after v15.0.1. Get a signed checkpoint of your organization's audit chain head: the newest chained entry and the number of chained entries up to it. Requires the `admin` or `owner` role. QWED verifies the trail first and returns `409 Conflict` with `detail` `audit_trail_does_not_verify` or `no_chained_entries` when it can't issue one. The response has `checkpoint` (the token), `audience`, `head` (`id` as a string and `entry_hash`), `entries`, and `issued_at`. Keep it outside the server's database. See [Checkpoints of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail).
+From v16.0.0. Get a signed checkpoint of your organization's audit chain head: the newest chained entry and the number of chained entries up to it. Requires the `admin` or `owner` role. QWED verifies the trail first and returns `409 Conflict` with `detail` `audit_trail_does_not_verify` or `no_chained_entries` when it can't issue one. The response has `checkpoint` (the token), `audience`, `head` (`id` as a string and `entry_hash`), `entries`, and `issued_at`. Keep it outside the server's database. See [Checkpoints of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail).
 
 ### POST /audit/checkpoint/check
 
-In releases after v15.0.1. Check whether your organization's trail still holds a checkpoint. Requires the `admin` or `owner` role.
+From v16.0.0. Check whether your organization's trail still holds a checkpoint. Requires the `admin` or `owner` role.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|

@@ -16,7 +16,7 @@ sidebarTitle: "QWEDLocal"
 
 - Your API keys stay on your machine
 - Your data does not touch QWED servers
-- Useful for HIPAA, GDPR, and sensitive-data workloads
+- Only your model provider receives your prompts, and with a local model nobody does
 
 ### Model agnostic
 
@@ -84,8 +84,9 @@ client = QWEDLocal(
 )
 
 result = client.verify_math("What is 2+2?")
-print(result.verified)  # True
-print(result.value)  # 4
+print(result.value)                   # 4, what SymPy computed
+print(result.evidence["consistent"])  # True when the model's answer agrees with it
+print(result.verified)                # Always False: see below
 ```
 
 ### Option 2: OpenAI
@@ -100,8 +101,7 @@ client = QWEDLocal(
 )
 
 result = client.verify_math("What is the derivative of x^2?")
-print(result.verified)  # True
-print(result.value)  # 2*x
+print(result.value)  # 2*x, what SymPy computed
 ```
 
 ### Option 3: Anthropic Claude
@@ -117,6 +117,10 @@ client = QWEDLocal(
 
 result = client.verify("What is 5 factorial?")
 ```
+
+<Warning>
+From v11.0.0, `verify()`, `verify_math()` and `verify_logic()` never return `verified=True`. Your model writes both the answer and the expression that checks it, so their agreement shows only that the model is consistent with itself. To verify a claim that you state, send it to a QWED server with [`QWEDClient.verify_math()`](/integration/getting-started). `QWEDLocal.verify_code()` can return `verified=True`, because no model decides it.
+</Warning>
 
 ---
 
@@ -170,7 +174,7 @@ print(result.evidence["admission"])   # "BLOCKED"
 print(result.evidence["issues"])      # CodeVerifier issues, e.g. process_execution
 ```
 
-`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, and `proof_ref`.
+`result.evidence` carries the verifier's `status`, `admission`, `constraint_id`, `critical_count`, `issues`, `proof_ref`, and `proof_encoding`. From v17.0.1, `proof_encoding` says how the `proof_ref` was computed: `"canonical-json-1"`, or `None` for the earlier encoding. See [How the `proof_ref` is computed](/advanced/attestations#how-the-proof_ref-is-computed).
 
 From v9.1.0, `CodeVerifier` admits Python code only when the modules and module names it uses, its builtins, and its special attributes are on QWED's lists. `QWEDLocal` uses the default lists with no trusted modules, so code that imports a third-party module such as `numpy` is not admitted. See [Only listed modules, builtins and attributes are admitted](/engines/code#only-listed-modules-builtins-and-attributes-are-admitted). `QWEDLocal` does not serve code results it cached before v9.1.0.
 
@@ -191,13 +195,21 @@ Caching avoids redundant LLM calls.
 result = client.verify_math("2+2")
 # -> 🔬 QWED Verification | Math Engine
 # -> 📝 LLM Response: 4
-# -> ✅ VERIFIED → 4
+# -> ⚠  NOT VERIFIED → 4
 
 # Second call - from cache (FREE!)
 result = client.verify_math("2+2")
 # -> ⚡ Cache HIT (saved API call!)
 # -> Returns instantly!
 ```
+
+**What a cached answer is bound to:** `QWEDLocal` reads a cached answer only for the exact query and provider, under the same cache policy. For `verify_math` and `verify_logic`, the model must match too. From v17.0.1, the cache key of `verify_math`, `verify_logic` and `verify_code` also holds:
+
+- The Python version, implementation and platform
+- The installed `qwed_sdk` and `qwed_new` versions
+- The engine's library version: SymPy for `verify_math`, Z3 for `verify_logic`
+
+A change to any of these is a cache miss for the methods whose key holds it. After you upgrade QWED or Python, `QWEDLocal` computes every answer again. After you upgrade SymPy, it computes `verify_math` answers again, and after you upgrade Z3, `verify_logic` answers. If you go back to an environment you used before, `QWEDLocal` can read the answers it cached in that same environment until they expire. When `QWEDLocal` cannot read one of these versions, it computes the answer and does not cache it.
 
 **Cache stats:**
 
@@ -316,10 +328,10 @@ Caching reduces repeated-query cost by skipping the LLM call.
 
 **Use cases:**
 
-- Healthcare (HIPAA compliance)
-- Finance (PCI-DSS compliance)
-- Government (classified data)
-- Privacy-focused applications
+- Data that must stay on your machine
+- Prototypes and scripts without a server
+
+Running locally doesn't make a system compliant with HIPAA, PCI DSS or any other rule by itself.
 
 ---
 
@@ -355,26 +367,34 @@ result = client.verify("2+2")
 # No colored output, just results
 ```
 
+`QWED_QUIET` does not hide every line: the missing SymPy or Z3 warnings, the Privacy Shield notice and the GitHub message do not check it.
+
+From v17.0.1, a status line never makes a `verify_*` call raise. When standard output cannot encode a line, such as its emoji on a redirected Windows stream that uses cp1252, `QWEDLocal` writes the line again with those characters replaced. When the stream cannot be written at all, such as a closed pipe, `QWEDLocal` drops the line and logs a debug message on the `qwed_sdk.qwed_local` logger. Either way, the call returns its result.
+
 ---
 
 ## Examples
 
-### Example 1: fact-checking pipeline
+### Example 1: find answers where the model contradicts itself
 
 ```python
 from qwed_sdk import QWEDLocal
 
 client = QWEDLocal(base_url="http://localhost:11434/v1", model="llama3")
 
-facts_to_check = [
-    "2+2=4",
-    "The derivative of x^2 is 2x",
-    "Paris is the capital of France"
+questions = [
+    "What is 17 * 23?",
+    "What is the derivative of x^2?",
 ]
 
-for fact in facts_to_check:
-    result = client.verify(fact)
-    print(f"{fact}: {'✅' if result.verified else '❌'}")
+for question in questions:
+    result = client.verify_math(question)
+    if "consistent" not in result.evidence:
+        print(f"{question} No result: {result.error}")
+    elif not result.evidence["consistent"]:
+        print(f"{question} The model contradicts its own expression")
+    else:
+        print(f"{question} {result.value} (consistent, not verified)")
 ```
 
 ### Example 2: code review automation
@@ -393,7 +413,7 @@ code_snippets = [
 
 for code in code_snippets:
     result = client.verify_code(code)
-    status = "🟢 SAFE" if result.verified else "🔴 UNSAFE"
+    status = "🟢 ADMITTED" if result.verified else "🔴 NOT ADMITTED"
     print(f"{status}: {code[:30]}...")
     if not result.verified:
         print(f"  Issues: {result.evidence.get('issues', [])}")
@@ -458,7 +478,7 @@ client._cache.clear()
 - [CLI guide](/advanced/cli) — complete CLI reference
 - [Ollama integration](/advanced/ollama) — local LLMs
 - [LLM configuration](/getting-started/llm-configuration) — provider setup
-- [Full documentation](https://docs.qwedai.tech)
+- [Full documentation](https://docs.qwedai.tech/intro)
 
 ---
 

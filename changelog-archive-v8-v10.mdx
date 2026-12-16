@@ -149,7 +149,7 @@ curl --fail-with-body http://localhost:8000/agents \
   -H "Authorization: Bearer $QWED_SESSION_TOKEN"
 ```
 
-See [`GET /agents`](/api/endpoints#get-%2Fagents) and [`GET /agents/{agent_id}/activity`](/api/endpoints#get-%2Fagents%2F%2Factivity).
+See [`GET /agents`](/api/admin-endpoints#get-%2Fagents) and [`GET /agents/{agent_id}/activity`](/api/admin-endpoints#get-%2Fagents%2F%2Factivity).
 
 ---
 
@@ -172,7 +172,7 @@ See [`GET /agents`](/api/endpoints#get-%2Fagents) and [`GET /agents/{agent_id}/a
 - **Inactive accounts on `/auth/me`.** `GET /auth/me` now applies the user-session checks. An inactive user or organization, or an unknown role, returns `403` instead of an answer from a still-valid token. Sign-in refuses a user whose organization is inactive with `403` `"Organization is not active"`.
 - **Passwords over 72 bytes.** `POST /auth/signup` and `POST /auth/signin` no longer return `500` for a password over 72 bytes in UTF-8. Sign-up refuses it with `400` `"Password must be at most 72 bytes"`, before checking the email. Sign-in answers `401` `"Invalid email or password"`. An account whose password was set over 72 bytes under bcrypt 4, which used only the first 72 bytes, can't sign in with that password.
 
-See [Session sign-in for admin endpoints](/api/endpoints#session-sign-in-for-admin-endpoints), [`GET /auth/users`](/api/authentication#get-%2Fauth%2Fusers), and [`GET /auth/api-keys`](/api/authentication#get-%2Fauth%2Fapi-keys).
+See [Session sign-in for admin endpoints](/api/admin-endpoints#session-sign-in-for-admin-endpoints), [`GET /auth/users`](/api/authentication#get-%2Fauth%2Fusers), and [`GET /auth/api-keys`](/api/authentication#get-%2Fauth%2Fapi-keys).
 
 ---
 
@@ -184,7 +184,7 @@ See [Session sign-in for admin endpoints](/api/endpoints#session-sign-in-for-adm
 
 ### What changed
 
-- **Shared CSV columns.** [`GET /admin/compliance/export/csv`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fexport%2Fcsv) and [`GET /audit/export`](/api/authentication#get-%2Faudit%2Fexport) write `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict` and `Admission` are the stored values, as `GET /audit/logs` returns them. A value QWED didn't record is an empty cell. No cell is truncated.
+- **Shared CSV columns.** [`GET /admin/compliance/export/csv`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fexport%2Fcsv) and [`GET /audit/export`](/api/authentication#get-%2Faudit%2Fexport) write `ID`, `Timestamp`, `User ID`, `API Key ID`, `Verifier Version`, `Domain`, `Query`, `Verdict`, `Admission`, `Is Verified (legacy)`, `Result`, `Latency (ms)`, `Entry Hash`, `HMAC Signature`, and `Chain Status`. `Verdict` and `Admission` are the stored values, as `GET /audit/logs` returns them. A value QWED didn't record is an empty cell. No cell is truncated.
 - **Formula guard.** A cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed gets a leading apostrophe, so spreadsheet software doesn't run it as a formula.
 - **Export period.** Both exports take `start` and `end`. A time without a zone is UTC, and `start` after `end` returns `400`. Rows are newest first. The compliance export defaults to the 30 days before `end`, and `end` defaults to now. It checks the period after those defaults, so a future `start` with no `end` returns `400`.
 - **Row cap.** Both exports hold at most the newest 1,000 rows and set `X-Export-Truncated: true` when more matched, otherwise `false`. CORS exposes the header. The compliance export had no cap before.
@@ -231,7 +231,7 @@ See [Organization owner](/advanced/cli#organization-owner).
 
 ### Fixed
 
-- **The whole-chain check names the whole trail.** [`GET /admin/compliance/verify-trail`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail) with no `start` or `end` checks every entry of the organization, but its `scope` said "audit entries recorded in the period". With neither bound, `scope` now reads "Signature and hash-chain check of every audit entry recorded for the organisation. It does not show that every request was recorded." With `start`, `end`, or both, it still names the period. The security activity summary always has a period, so its `audit_trail.scope` is unchanged. Only the text changed. The status, counts, and `proof_ref` are as before.
+- **The whole-chain check names the whole trail.** [`GET /admin/compliance/verify-trail`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail) with no `start` or `end` checks every entry of the organization, but its `scope` said "audit entries recorded in the period". With neither bound, `scope` now reads "Signature and hash-chain check of every audit entry recorded for the organisation. It does not show that every request was recorded." With `start`, `end`, or both, it still names the period. The security activity summary always has a period, so its `audit_trail.scope` is unchanged. Only the text changed. The status, counts, and `proof_ref` are as before.
 - **The audit row of a signed Verification Context document verifies.** [`POST /verification-context/from-diagnostic`](/api/endpoints#post-%2Fverification-context%2Ffrom-diagnostic) signs the document it returns, but its audit row stored a copy with personal data redacted after signing. That copy no longer matched its attestation, so a consumer reading it from `GET /audit/logs` couldn't verify it.
   - The row now stores the document exactly as returned. Its attestation matches the stored document, so the row verifies with `POST /verification-context/validate` until the attestation expires (`QWED_ATTESTATION_TTL_SECONDS`, 24 hours by default) and while the server keeps the signing key.
   - The row's `query` is still redacted.

@@ -2,7 +2,7 @@
 sidebar_position: 7
 title: "QWED integration troubleshooting"
 sidebarTitle: "Troubleshooting"
-description: "Debug QWED integration issues including invalid API keys, backend configuration errors, unexpected verification failures, and network connectivity problems."
+description: "Debug a QWED integration: refused API keys, answers the server does not admit, slow requests, rate limits and connection errors."
 ---
 
 ## Authentication errors
@@ -11,9 +11,11 @@ description: "Debug QWED integration issues including invalid API keys, backend 
 
 **Symptoms:**
 
-```python
-AuthenticationError: Invalid API key
+```text
+httpx.HTTPStatusError: Client error '401 Unauthorized'
 ```
+
+The body is `{"detail": "Invalid or inactive API key"}`.
 
 **Solutions:**
 
@@ -22,44 +24,37 @@ AuthenticationError: Invalid API key
    echo $QWED_API_KEY
    ```
 2. **Verify key is active:**
-   - Log into dashboard
-   - Check API keys page
-   - Regenerate if needed
+   - Sign in to the server as its owner or an admin
+   - List the keys with `GET /auth/api-keys`
+   - Create a new one with `POST /auth/api-keys`. See [Authentication](/api/authentication)
 3. **Check for whitespace:**
    ```python
-   api_key = os.getenv("QWED_API_KEY").strip()
+   api_key = os.environ["QWED_API_KEY"].strip()
    ```
 
 ---
 
-## Verification failures
+## Verification results
 
-### Problem: Unexpected verification failures
+### Problem: `is_verified` is `False`, but you expect `True`
 
-**Symptoms:**
+Print what the server answered:
 
 ```python
-result.verified == False  # But should be True
+result = client.verify_math("sqrt(16)")
+print(result.status)                   # UNVERIFIABLE
+print(result.result["agent_message"])  # Expression evaluated, but no equality or proof claim was provided
 ```
 
-**Debug steps:**
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `VERIFIED`, with `is_verified` `False` | QWED proved the claim false, or the code or query unsafe. From `verify()` and `verify_logic()`, also a true answer, because nothing checks the translation | Don't use it. Read `result.result["developer_fields"]` for the reason |
+| `UNVERIFIABLE` | QWED could not prove or disprove it | State a maths claim with `=`, as in `sqrt(16) = 4` |
+| `BLOCKED` | QWED refused the input or could not finish | Read `constraint_id` in `result.result["developer_fields"]` |
 
-1. **Enable verbose mode:**
-   ```python
-   client = QWEDClient(api_key="...", verbose=True)
-   result = client.verify("2+2=4")
-   ```
-2. **Check trace:**
-   ```python
-   result = client.verify("2+2=4", return_trace=True)
-   print(json.dumps(result.trace, indent=2))
-   ```
-3. **Verify input format:**
-   ```python
-   # Ensure input is well-formed
-   query = "Calculate 2+2"  # Natural language
-   # Not: "2 + 2"  # Might fail
-   ```
+**`verify()` and `verify_logic()` are never admitted.** Your model translates the question, and nothing checks the translation. Use `verify_math()` when you need a result to act on.
+
+**Decimals.** `0.1 + 0.2 = 0.3` is `UNVERIFIABLE`, because these values are binary floating-point numbers. Write fractions instead: `1/10 + 2/10 = 3/10`.
 
 ---
 
@@ -71,88 +66,79 @@ result.verified == False  # But should be True
 
 **Solutions:**
 
-1. **Use batch processing:**
+1. **Send a batch:**
    ```python
-   # ❌ Slow
-   for q in queries:
-       result = client.verify(q)
-   # ✅ Fast
-   results = client.verify_batch([
-       BatchItem(query=q) for q in queries
-   ])
+   # One request for each claim
+   for expression in expressions:
+       client.verify_math(expression)
+
+   # One request for up to 100 items
+   client.verify_batch([{"query": e, "type": "math"} for e in expressions])
    ```
-2. **Increase timeout:**
+2. **Avoid the model where you can.** `verify()` and `verify_logic()` wait for your model provider. `verify_math()`, `verify_code()` and `verify_sql()` call no model.
+3. **Increase the timeout**, in seconds:
    ```python
-   client = QWEDClient(api_key="...", timeout=60)
+   client = QWEDClient(api_key=api_key, timeout=60)
    ```
-3. **Check network latency:**
+4. **Check network latency:**
    ```bash
    curl -o /dev/null -sS -f -w "HTTP %{http_code} in %{time_total}s\n" http://localhost:8000/health  # your QWED server
    ```
 
 ---
 
-## Quota issues
+## Rate limit issues
 
-### Problem: "Quota exceeded"
+### Problem: HTTP 429 "rate limit exceeded"
 
-**Symptoms:**
+**Symptoms:** The server answers `429 Too Many Requests` with a `Retry-After` header. `QWEDClient.verify_math()` then raises `httpx.HTTPStatusError`.
 
-```python
-QuotaExceededError: API quota exceeded
+```json
+{"detail": "API key rate limit exceeded. Try again in 42 seconds."}
 ```
 
 **Solutions:**
 
-1. **Check quota status:**
+1. **Wait for the time in `Retry-After`, then send the request again:**
    ```python
-   status = client.get_quota_status()
-   print(f"Used: {status.used}, Remaining: {status.remaining}")
+   import time
+   import httpx
+
+   def verify_math_with_retry(client, expression, attempts=3):
+       for attempt in range(attempts):
+           try:
+               return client.verify_math(expression)
+           except httpx.HTTPStatusError as error:
+               if error.response.status_code != 429 or attempt == attempts - 1:
+                   raise
+               # The server rounds Retry-After down, so wait one second more.
+               time.sleep(int(error.response.headers.get("Retry-After", "60")) + 1)
    ```
-2. **Upgrade plan:**
-   - Visit [https://qwedai.tech/pricing](https://qwedai.tech/pricing)
-   - Contact sales for enterprise
-3. **Implement rate limiting:**
-   ```python
-   from time import sleep
-   for query in queries:
-       result = client.verify(query)
-       sleep(0.1)  # 10 req/sec max
-   ```
+2. **Raise the limit on your server.** You run the QWED server, so you set its limits. Set these environment variables and restart it:
+
+   | Variable | Default | Limit |
+   | --- | --- | --- |
+   | `QWED_RATE_LIMIT_PER_KEY` | `100` | Requests per minute for each API key |
+   | `QWED_RATE_LIMIT_GLOBAL` | `1000` | Requests per minute for all keys together |
+
+   Each server process keeps its own count for these two limits, with or without Redis.
+
+   Natural-language and logic requests also have a fixed limit of 60 per minute for each organization. Over it, the result is `BLOCKED`, not a 429. Server processes share this count when they use Redis.
 
 ---
 
-## Integration issues
+## Connection errors
 
-### Problem: Pages still showing 404
-
-**症 Symptoms:** "Page Not Found" on integration pages
-
-**Solutions:**
-
-1. **Use correct URL format:**
-   ```text
-   ❌ docs.qwedai.tech/integration/getting-started
-   ✅ docs.qwedai.tech/docs/integration/getting-started
-   ```
-2. **Hard refresh:**
-   - Windows: Ctrl \+ Shift \+ R
-   - Mac: Cmd \+ Shift \+ R
-3. **Check deployment:**
-   - Visit [https://github.com/QWED-AI/qwed-enterprise/actions](https://github.com/QWED-AI/qwed-enterprise/actions)
-   - Verify latest deployment succeeded
-
----
-
-## Error code reference
-
-| Error Code | Meaning | Solution |
+| Error from the Python client | Meaning | What to do |
 | --- | --- | --- |
-| `AUTH_001` | Invalid API key | Check/regenerate key |
-| `AUTH_002` | Expired key | Renew API key |
-| `QUOTA_001` | Quota exceeded | Upgrade plan |
-| `TIMEOUT_001` | Request timeout | Increase timeout |
-| `VALIDATION_001` | Invalid input | Check input format |
+| `httpx.ConnectError` | Nothing answers at `base_url` | Start the server. See [Getting started](./getting-started#step-2-set-up-and-start-the-server) |
+| `httpx.TimeoutException` | The server did not answer in time | Increase `timeout`, or send less in one request |
+| `httpx.HTTPStatusError` with `400` | The server refused the request, such as an empty expression | Read `detail` in the response body |
+| `httpx.HTTPStatusError` with `401` | The API key is wrong, expired or revoked | Check the key |
+| `httpx.HTTPStatusError` with `429` | You passed a rate limit | See [Rate limit issues](#rate-limit-issues) |
+| `ModuleNotFoundError: No module named 'qwed'` | The module has another name than the package | Use `from qwed_sdk import QWEDClient` |
+
+`verify_code()`, `verify_sql()` and `verify_fact()` catch connection errors and timeouts and return `status="UNVERIFIABLE"` instead.
 
 ---
 
@@ -167,21 +153,19 @@ QuotaExceededError: API quota exceeded
    ```
 2. **Run test suite:**
    ```bash
-   python test_qwed_integration.py
+   pytest test_qwed_integration.py -v
    ```
 3. **Search documentation:**
-   - [https://docs.qwedai.tech](https://docs.qwedai.tech)
+   - [https://docs.qwedai.tech](https://docs.qwedai.tech/intro)
 
 ### Community support
 
 - 💬 [GitHub Discussions](https://github.com/QWED-AI/qwed-verification/discussions)
 - 🐛 [Report Bug](https://github.com/QWED-AI/qwed-verification/issues)
 
-### Enterprise support
+### Email
 
-- 📧 Email: [support@qwedai.tech](mailto:support@qwedai.tech)
-- 💼 Slack Connect (Enterprise customers)
-- 📞 Emergency Hotline (Enterprise Pro\+)
+- 📧 [support@qwedai.tech](mailto:support@qwedai.tech)
 
 ---
 
@@ -190,12 +174,12 @@ QuotaExceededError: API quota exceeded
 When troubleshooting:
 
 - Check error message carefully
-- Enable verbose/debug mode
+- Print `result.status` and `result.result`
 - Review logs
 - Test with simple query
 - Check network connectivity
 - Verify API key
-- Check quota status
+- Check the server's rate limits
 - Review recent code changes
 - Test in isolation
 - Search documentation

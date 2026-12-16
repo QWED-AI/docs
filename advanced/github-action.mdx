@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify Calculation
-        uses: QWED-AI/qwed-verification@v11.0.0
+        uses: QWED-AI/qwed-verification@v17.0.2
         with:
           api_key: ${{ secrets.QWED_API_KEY }}
           action: verify
@@ -67,7 +67,7 @@ Use these extension-specific actions when you want domain-focused checks in your
 | `engine` | Verification engine: `math`, `logic`, `code`, `sql`, `shell` | No | `math` |
 | `paths` | Comma-separated glob patterns for files to scan (e.g., `src/**/*.py`). Leave unset to use the mode default. See [Scan paths](#scan-paths) | No | `''` (mode default) |
 | `output_format` | Output format: `text`, `json`, `sarif`, `verification-context` | No | `text` |
-| `fail_on_findings` | Fail the action if security issues are found or a scan is `UNVERIFIABLE` | No | `true` |
+| `fail_on_findings` | Fail the step when a scan or `verify` result is not admitted, or when `verify-process` reports a finding. From v17.0.1, only `false` turns this off, in any case and with surrounding spaces ignored. See [Turn off the failure gate](#turn-off-the-failure-gate) | No | `true` |
 
 <Note>
   Each engine requires different inputs:
@@ -75,6 +75,14 @@ Use these extension-specific actions when you want domain-focused checks in your
   - **logic** — requires `query`
   - **code** — requires `llm_output` (passed as the code to analyze)
 </Note>
+
+### Turn off the failure gate
+
+By default, the step fails when a scan or `verify` result is not admitted, or when `verify-process` reports a finding. Set `fail_on_findings: "false"` to let the step pass and gate later steps on the `admission` output yourself. From v17.0.1, the Action strips surrounding spaces and ignores case, so `false`, `False`, `FALSE` and `" false "` all turn the gate off. Any other value keeps it on, including `no`, `0`, `off`, `yes`, `1` and an empty value.
+
+<Warning>
+**Behaviour change in v17.0.1.** From v3.0 to v16.0.0, the Action failed the step only when `fail_on_findings` was exactly `true`. Any other value, such as `True`, `yes`, `1`, an empty value or `true` with a trailing space, let a refused result pass. A job that passed with such a value can now fail. Set the input to `"false"` only when you mean to turn the gate off.
+</Warning>
 
 ### Provider and model selection
 
@@ -84,7 +92,7 @@ You can now specify which LLM provider and model the action uses. When you pass 
 
 ```yaml
 - name: Verify with Claude
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.ANTHROPIC_API_KEY }}
     provider: anthropic
@@ -100,7 +108,7 @@ Set `mask_pii: "true"` to automatically redact personally identifiable informati
 
 ```yaml
 - name: Verify with PII masking
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     mask_pii: "true"
@@ -151,7 +159,7 @@ In releases after v11.0.0, `scan-secrets` also reports a password in a URL of an
 ```yaml
 - name: Scan source code
   id: scan
-  uses: QWED-AI/qwed-verification@v11.0.0  # files_scanned needs v8.0.0 or later
+  uses: QWED-AI/qwed-verification@v17.0.2  # files_scanned needs v8.0.0 or later
   with:
     action: scan-code
     paths: "src/**/*.py,scripts/**/*.py"
@@ -198,7 +206,7 @@ Every action mode (`verify`, `scan-secrets`, `scan-code`, `verify-shell`, `verif
 ```yaml
 - name: Verify math
   id: qwed
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     action: verify
     engine: math
@@ -238,7 +246,7 @@ The mode also sets the `irac_score` output, the share of IRAC steps found, and `
 
 ```yaml
 - name: Check reasoning structure
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     action: verify-process
     llm_output: "The issue is whether the contract was breached. The rule is Article 2 of the UCC. Applying this rule, the seller delivered late. Therefore, the contract was breached."
@@ -260,7 +268,7 @@ Pin the Action to `QWED-AI/qwed-verification@v8.0.0` or later. In earlier versio
 
 ```yaml
 - name: Check Math
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -274,7 +282,7 @@ Pin the Action to `QWED-AI/qwed-verification@v8.0.0` or later. In earlier versio
 
 ```yaml
 - name: Check Logic
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -288,7 +296,7 @@ The server does not admit a logic verdict: it covers the constraints an LLM tran
 
 ```yaml
 - name: Security Check
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -300,7 +308,7 @@ The server does not admit a logic verdict: it covers the constraints an LLM tran
 
 ```yaml
 - name: Scan Code
-  uses: QWED-AI/qwed-verification@v11.0.0
+  uses: QWED-AI/qwed-verification@v17.0.2
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: scan-code
@@ -348,9 +356,9 @@ Symbolic Verification (SymPy, Z3, AST)
 ## Documentation
 
 - [**Full Documentation**](https://github.com/QWED-AI/qwed-verification/blob/main/README.md)
-- [**PII Masking Guide**](https://github.com/QWED-AI/qwed-verification/blob/main/docs/PII_MASKING.md)
-- [**LLM Configuration**](https://github.com/QWED-AI/qwed-verification/blob/main/docs/LLM_CONFIGURATION.md)
-- [**Python SDK**](https://github.com/QWED-AI/qwed-verification/blob/main/docs/QWED_LOCAL.md)
+- [**PII Masking Guide**](/advanced/pii-masking)
+- [**LLM Configuration**](/getting-started/llm-configuration)
+- [**QWEDLocal**](/advanced/qwed-local)
 
 ## Support
 
