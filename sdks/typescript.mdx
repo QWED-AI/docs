@@ -525,15 +525,17 @@ enum Admission {
 import { QWEDError, QWEDAuthError, QWEDRateLimitError } from '@qwed-ai/sdk';
 
 try {
-  const result = await client.verify('test');
+  const result = await client.verifyMath('2 + 2 = 4');
 } catch (error) {
   if (error instanceof QWEDRateLimitError) {
     console.log(error.retryAfter);  // seconds until retry
   } else if (error instanceof QWEDAuthError) {
     console.log('Invalid API key');
   } else if (error instanceof QWEDError) {
-    console.log(error.code);     // "QWED-001"
-    console.log(error.message);  // "Verification failed"
+    console.log(error.code);        // such as "HTTP-400" or "QWED-SYS-001" (no connection)
+    console.log(error.statusCode);  // such as 400
   }
 }
 ```
+
+See [Errors](/api/errors#typescript) for every code.
