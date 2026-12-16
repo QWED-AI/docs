@@ -103,6 +103,7 @@ State a maths claim with `=`. Then check that the server admits the answer befor
     ```python
     import os
 
+    import httpx
     from qwed_sdk import QWEDClient
 
     client = QWEDClient(
@@ -110,16 +111,19 @@ State a maths claim with `=`. Then check that the server admits the answer befor
         base_url="http://localhost:8000",
     )
 
-    result = client.verify_math("200 * 15 / 100 = 30")
-    print(result.status)       # VERIFIED
-    print(result.is_verified)  # True: the claim holds, and the server admits it
+    try:
+        result = client.verify_math("200 * 15 / 100 = 30")
+        print(result.status)       # VERIFIED
+        print(result.is_verified)  # True: the claim holds, and the server admits it
 
-    result = client.verify_math("2 + 2 = 5")
-    print(result.status)       # VERIFIED: QWED proved the claim false
-    print(result.is_verified)  # False
+        result = client.verify_math("2 + 2 = 5")
+        print(result.status)       # VERIFIED: QWED proved the claim false
+        print(result.is_verified)  # False
 
-    result = client.verify_code("eval(user_input)", language="python")
-    print(result.is_verified)  # False: the code is not safe
+        result = client.verify_code("eval(user_input)", language="python")
+        print(result.is_verified)  # False: the code is not safe
+    except httpx.HTTPError as error:  # No connection, a timeout or an HTTP error answer
+        print("Not verified:", error)
     ```
   </Tab>
   <Tab title="TypeScript">
@@ -131,17 +135,23 @@ State a maths claim with `=`. Then check that the server admits the answer befor
       baseUrl: 'http://localhost:8000'
     });
 
-    const holds = await client.verifyMath('200 * 15 / 100 = 30');
-    console.log(holds.status);       // VERIFIED
-    console.log(isAdmitted(holds));  // true: the claim holds, and the server admits it
+    try {
+      const holds = await client.verifyMath('200 * 15 / 100 = 30');
+      console.log(holds.status);       // VERIFIED
+      console.log(isAdmitted(holds));  // true: the claim holds, and the server admits it
 
-    const wrong = await client.verifyMath('2 + 2 = 5');
-    console.log(wrong.status);       // VERIFIED: QWED proved the claim false
-    console.log(isAdmitted(wrong));  // false
+      const wrong = await client.verifyMath('2 + 2 = 5');
+      console.log(wrong.status);       // VERIFIED: QWED proved the claim false
+      console.log(isAdmitted(wrong));  // false
 
-    const code = await client.verifyCode('eval(user_input)', { language: 'python' });
-    console.log(isAdmitted(code));   // false: the code is not safe
+      const code = await client.verifyCode('eval(user_input)', { language: 'python' });
+      console.log(isAdmitted(code));   // false: the code is not safe
+    } catch (error) {  // No connection, a timeout or an HTTP error answer
+      console.error('Not verified:', error);
+    }
     ```
+
+    Run this in Node.js, on your server. In browser code, anyone who opens the page can read the API key.
   </Tab>
   <Tab title="Go">
     ```go

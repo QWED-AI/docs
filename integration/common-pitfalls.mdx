@@ -101,9 +101,12 @@ result = client.verify(code_to_verify)
 result = client.verify_code(code_to_verify, language="python")
 
 if not result.is_verified:
-    for issue in result.result["developer_fields"]["issues"]:
+    print(result.status)
+    for issue in result.result.get("developer_fields", {}).get("issues", []):
         print(issue["severity"], issue["description"])
 ```
+
+When the server can't be reached, `verify_code()` returns `UNVERIFIABLE` with no list of issues.
 
 **Available methods:**
 
@@ -136,7 +139,7 @@ result = client.verify_sql(generated_query, schema, dialect="postgres")
 if result.is_verified:
     database.execute(generated_query)
 else:
-    logger.warning("Query refused: %s", result.result["agent_message"])
+    logger.warning("Query not admitted: %s", result.status)
 ```
 
 Pass the dialect your database speaks. The verdict holds for that dialect only.

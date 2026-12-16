@@ -26,6 +26,8 @@ Every method returns a result with these fields:
 - `status`: `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`. A claim proven false is `VERIFIED` too.
 - `result`: the server's full answer.
 
+The short examples below leave out error handling. In your application, catch `httpx.HTTPError` and treat it as not verified. See [Connection errors](/integration/troubleshooting#connection-errors).
+
 ## 2. Math verification
 
 State the claim with `=`:
@@ -73,7 +75,7 @@ os.system('rm -rf /')
 
 result = client.verify_code(dangerous_code, language="python")
 print(result.is_verified)  # False
-for issue in result.result["developer_fields"]["issues"]:
+for issue in result.result.get("developer_fields", {}).get("issues", []):
     print(f"- {issue['severity']}: {issue['description']}")
 ```
 
@@ -102,7 +104,10 @@ batch = client.verify_batch([
 ])
 
 for item in batch.items:
-    print(item.query, item.result["admission"])
+    if item.status == "completed":
+        print(item.query, item.result["admission"])
+    else:
+        print(item.query, item.error)
 # 2+2=4 ADMIT
 # 3*3=10 BLOCKED
 ```
