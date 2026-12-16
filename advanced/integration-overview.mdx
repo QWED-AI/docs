@@ -15,6 +15,7 @@ description: "How an application uses QWED: state the claim your model made, let
 ```python
 import os
 
+import httpx
 from qwed_sdk import QWEDClient
 
 client = QWEDClient(
@@ -24,11 +25,15 @@ client = QWEDClient(
 
 value = "30"  # From your model, for "What is 15% of 200?"
 
-result = client.verify_math(f"200 * 15 / 100 = {value}")
-if result.is_verified:
-    print("Use", value)
+try:
+    result = client.verify_math(f"200 * 15 / 100 = {value}")
+except httpx.HTTPError as error:  # No connection, a timeout or an HTTP error answer
+    print("Don't use it:", error)
 else:
-    print("Don't use it:", result.status)
+    if result.is_verified:
+        print("Use", value)
+    else:
+        print("Don't use it:", result.status)
 ```
 
 To run the server and create a key, see [Getting started](/integration/getting-started).

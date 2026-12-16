@@ -68,6 +68,7 @@ Call your own model, then send QWED the claim. QWED needs no model for this:
 ```python
 import os
 
+import httpx
 from qwed_sdk import QWEDClient
 
 client = QWEDClient(
@@ -78,14 +79,17 @@ client = QWEDClient(
 llm_answer = "19481"  # From your model, for "What is 847 × 23?"
 
 # verify_math takes one expression: state the claim with "="
-result = client.verify_math(f"847 * 23 = {llm_answer}")
-
-if result.is_verified:              # admission ADMIT: the claim holds
-    print(f"The answer is correct: {llm_answer}")
-elif result.status == "VERIFIED":   # proven false, admission BLOCKED
-    print("The answer is wrong")
+try:
+    result = client.verify_math(f"847 * 23 = {llm_answer}")
+except httpx.HTTPError as error:        # no connection, a timeout or an HTTP error answer
+    print(f"Not verified: {error}")
 else:
-    print(f"Not decided: {result.status}")
+    if result.is_verified:              # admission ADMIT: the claim holds
+        print(f"The answer is correct: {llm_answer}")
+    elif result.status == "VERIFIED":   # proven false, admission BLOCKED
+        print("The answer is wrong")
+    else:
+        print(f"Not decided: {result.status}")
 ```
 
 ### Option 2: let the server's model translate a question

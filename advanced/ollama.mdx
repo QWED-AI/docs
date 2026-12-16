@@ -65,6 +65,7 @@ OLLAMA_MODEL=llama3
 ```python
 import os
 
+import httpx
 from qwed_sdk import QWEDClient
 
 client = QWEDClient(
@@ -72,12 +73,15 @@ client = QWEDClient(
     base_url="http://localhost:8000",
 )
 
-result = client.verify("What is 2+2?")  # Ollama translates the question
-print(result.status)
-print(result.is_verified)  # False: nothing checks the translation
+try:
+    result = client.verify("What is 2+2?")  # Ollama translates the question
+    print(result.status)
+    print(result.is_verified)  # False: nothing checks the translation
 
-result = client.verify_math("2+2=4")  # Calls no model
-print(result.is_verified)  # True
+    result = client.verify_math("2+2=4")  # Calls no model
+    print(result.is_verified)  # True
+except httpx.HTTPError as error:  # No connection, a timeout or an HTTP error answer
+    print("Not verified:", error)
 ```
 
 **Option B: `QWEDLocal`, without a server**
