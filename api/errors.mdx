@@ -45,7 +45,7 @@ The body has no error code. Decide on the HTTP status, and show `detail` to a pe
 | `408` | The body didn't arrive in time | `Request body not received in time.` | Send it again |
 | `409` | The audit trail can't be checkpointed | `audit_trail_does_not_verify`, `no_chained_entries` | See [Compliance and audit](/advanced/compliance#checkpoints-of-the-audit-trail) |
 | `413` | The body is too large | `Request body exceeds the 1000000 byte limit for this endpoint.` | Send less. See [Request limits](/api/endpoints#request-limits) |
-| `422` | A field or header is missing or has the wrong type, or the body is not JSON | A list, as above. A request without an `X-API-Key` header gets `422`, not `401` | Correct the fields that it names |
+| `422` | A field or header is missing or has the wrong type, or the body is not JSON | A list, as above. On the `/verify/*` routes, a request without an `X-API-Key` header gets `422`, not `401`. Routes that take an API key or a bearer token answer `401` when both are missing | Correct the fields that it names |
 | `429` | You passed a rate limit | `API key rate limit exceeded. Try again in 42 seconds.` | Wait for `Retry-After`. See [Rate limits](/api/rate-limits) |
 | `500` | The server failed | `audit persistence failed` | Read the server's log |
 | `503` | The server is busy, or a check ran out of time | `Server busy — retry shortly.`, `Code verification timed out.` | Wait, then send it again |
@@ -68,7 +68,7 @@ A claim that QWED can't verify is not an HTTP error. The server answers `200`, a
 
 | `status` | Meaning |
 | --- | --- |
-| `VERIFIED` with `admission` `BLOCKED` | QWED proved the claim false, or the code or query unsafe |
+| `VERIFIED` with `admission` `BLOCKED` | QWED proved the claim false, or the code or query unsafe. Also every natural-language or logic answer, even a true one, because nothing checks your model's translation of the question |
 | `UNVERIFIABLE` | QWED could not prove or disprove the claim |
 | `BLOCKED` | QWED refused the input or could not finish |
 
@@ -109,10 +109,18 @@ The client throws a `QWEDError` with a `code`, a `statusCode` and a `message`. T
 | `HTTP-<status>` | `QWEDError` | Any other HTTP error, such as `HTTP-400` |
 | `QWED-SYS-TIMEOUT` | `QWEDError` | The request timed out |
 | `QWED-SYS-001` | `QWEDError` | No connection, or another failure |
+| `QWED-SDK-PARSE-001` | `QWEDError` | The response is not a verification result |
+| `QWED-SDK-PARSE-002` | `QWEDError` | The response is not a batch job |
+| `QWED-AGENT-ID-001`, `QWED-AGENT-VERIFY-001` | `QWEDError` | The client refused the arguments of an agent call |
+| `QWED-ATTEST-001` | `QWEDError` | The attestation keys could not be fetched |
+| `QWED-ATTEST-002` | `QWEDError` | The client refused to fetch the keys from this address |
+| `QWED-ATTEST-003` | `QWEDError` | The pinned keys are not usable |
 
 See [Error handling](/sdks/typescript#error-handling) in the TypeScript SDK.
 
-## Agent codes in Python
+## Agent errors
+
+These codes are for Python code that uses the agent classes directly.
 
 The [`AgentService`](/advanced/agent-verification) class runs in your own Python process. When it denies an action, the code is in the decision's `error`. For a policy denial, such as a passed budget, the failed check that the decision lists has it. The server's `/agents/*` routes don't send them. They answer with an HTTP status and `detail`, as above.
 
