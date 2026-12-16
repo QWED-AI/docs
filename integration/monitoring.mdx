@@ -1,34 +1,32 @@
 ---
 sidebar_position: 6
 title: "Monitoring"
-description: "Track QWED verification success rate, response time, and errors in production. Includes Datadog integration examples and key metrics to monitor for health."
+description: "Track admitted results, response time, rate limit answers and errors of a QWED server in production, with Datadog, Prometheus and Grafana examples."
 ---
 
 ## Key metrics to track
 
-### 1. Verification success rate
+### 1. Admitted results
 
 **What to track:**
 
-- Percentage of successful verifications
-- Number of failed verifications
-- Failure reasons
+- Share of results that the server admits (`is_verified`)
+- The status of the others
 
 **Example logging:**
 
 ```python
 from datadog import statsd
 
-result = qwed.verify(query)
+result = client.verify_math(expression)
 
-if result.verified:
-    statsd.increment('qwed.verification.success')
+if result.is_verified:
+    statsd.increment('qwed.verification.admitted')
 else:
-    statsd.increment('qwed.verification.failure')
-    statsd.increment(f'qwed.failure.{result.reason}')
+    statsd.increment('qwed.verification.not_admitted', tags=[f'status:{result.status}'])
 ```
 
-**Target:** \>99% success rate
+A result that isn't admitted is not a fault: QWED refuses false claims and unsafe input. Watch for a sudden change in the rate.
 
 ---
 
@@ -42,9 +40,10 @@ else:
 
 ```python
 import time
+from datadog import statsd
 
 start = time.time()
-result = qwed.verify(query)
+result = client.verify_math(expression)
 duration = time.time() - start
 
 # Log to monitoring
@@ -110,68 +109,33 @@ except Exception as e:
 
 ---
 
-## Monitoring dashboard example
+## Server metrics
 
-### Grafana dashboard
+`GET /metrics/prometheus` returns the server's metrics in Prometheus format. Only platform operators can read it: list their user IDs in `QWED_METRICS_OPERATOR_USER_IDS`. With the variable unset, the server refuses every caller.
 
-```json
-{
-  "dashboard": {
-    "title": "QWED Monitoring",
-    "panels": [
-      {
-        "title": "Verification Success Rate",
-        "targets": [
-          {
-            "expr": "rate(qwed_verification_success_total[5m]) / rate(qwed_verification_total[5m]) * 100"
-          }
-        ]
-      },
-      {
-        "title": "Response Time (p95)",
-        "targets": [
-          {
-            "expr": "histogram_quantile(0.95, qwed_response_time_bucket)"
-          }
-        ]
-      },
-      {
-        "title": "Error Rate",
-        "targets": [
-          {
-            "expr": "rate(qwed_error_total[5m])"
-          }
-        ]
-      }
-    ]
-  }
-}
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `qwed_verification_total` | Counter | `engine`, `status`, `tenant_id` |
+| `qwed_verification_latency_seconds` | Histogram | `engine` |
+| `qwed_active_tenants` | Gauge | None |
+
+In v17.0.1, the server records these only for natural-language and logic requests, and `engine` is always `unknown`. For maths, code, SQL and the other routes, measure in your application as shown above. `GET /metrics/prometheus` also lists LLM call, cache, rate limit and security block metrics, but the server never records a value for them.
+
+### Grafana queries
+
+```text
+# Share of requests that are BLOCKED
+sum(rate(qwed_verification_total{status="BLOCKED"}[5m])) / sum(rate(qwed_verification_total[5m]))
+
+# p95 latency in seconds
+histogram_quantile(0.95, sum by (le) (rate(qwed_verification_latency_seconds_bucket[5m])))
 ```
 
----
-
-## Alerting rules
-
-### Critical alerts
-
-**1. High Error Rate**
-
-```yaml
-- alert: QWEDHighErrorRate
-  expr: rate(qwed_error_total[5m]) > 0.01
-  for: 5m
-  labels:
-    severity: critical
-  annotations:
-    summary: "QWED error rate above 1%"
-    description: "Error rate: {{ $value }}%"
-```
-
-**2. Slow Response Time**
+### Alerting rule
 
 ```yaml
 - alert: QWEDSlowResponses
-  expr: histogram_quantile(0.95, qwed_response_time_bucket) > 5
+  expr: histogram_quantile(0.95, sum by (le) (rate(qwed_verification_latency_seconds_bucket[5m]))) > 5
   for: 10m
   labels:
     severity: warning
@@ -186,39 +150,34 @@ except Exception as e:
 ### Structured logging
 
 ```python
-import logging
 import json
+import logging
+import time
 
 logger = logging.getLogger('qwed')
 
-def verify_with_logging(query, user_id):
+def verify_with_logging(client, expression, user_id):
     log_data = {
         'timestamp': time.time(),
         'user_id': user_id,
-        'query': query[:100],  # Truncate
+        'expression': expression[:100],  # Truncate
     }
-    
+    start = time.time()
     try:
-        start = time.time()
-        result = qwed.verify(query)
-        duration = time.time() - start
-        
-        log_data.update({
-            'verified': result.verified,
-            'duration_ms': int(duration * 1000),
-            'status': 'success'
-        })
-        
-        logger.info(json.dumps(log_data))
-        return result
-        
-    except Exception as e:
-        log_data.update({
-            'status': 'error',
-            'error': str(e)
-        })
+        result = client.verify_math(expression)
+    except Exception as error:
+        log_data.update({'outcome': 'error', 'error': type(error).__name__})
         logger.error(json.dumps(log_data))
         raise
+    log_data.update({
+        'outcome': 'answered',
+        'status': result.status,
+        'admitted': result.is_verified,
+        'proof_ref': result.proof_ref,
+        'duration_ms': int((time.time() - start) * 1000),
+    })
+    logger.info(json.dumps(log_data))
+    return result
 ```
 
 ---
@@ -228,33 +187,27 @@ def verify_with_logging(query, user_id):
 ### Endpoint health check
 
 ```python
+import os
+
 from flask import Flask, jsonify
+from qwed_sdk import QWEDClient
 
 app = Flask(__name__)
+client = QWEDClient(
+    api_key=os.environ["QWED_API_KEY"],
+    base_url=os.environ.get("QWED_BASE_URL", "http://localhost:8000"),
+    timeout=5,
+)
 
 @app.route('/health/qwed')
 def qwed_health():
     try:
-        # Test QWED connection
-        result = qwed.verify("2+2=4", timeout=5)
-        
-        if result.verified:
-            return jsonify({
-                'status': 'healthy',
-                'qwed': 'operational'
-            }), 200
-        else:
-            return jsonify({
-                'status': 'degraded',
-                'qwed': 'verification_failed'
-            }), 503
-            
-    except Exception as e:
-        return jsonify({
-            'status': 'unhealthy',
-            'qwed': 'error',
-            'error': str(e)
-        }), 503
+        admitted = client.verify_math("2+2=4").is_verified
+    except Exception as error:
+        return jsonify({'status': 'unhealthy', 'error': type(error).__name__}), 503
+    if admitted:
+        return jsonify({'status': 'healthy'}), 200
+    return jsonify({'status': 'degraded'}), 503
 ```
 
 ---

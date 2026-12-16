@@ -1,113 +1,72 @@
 ---
 sidebar_position: 5
 title: "Rate limits"
-description: "QWED API rate limiting by plan tier. Learn about Free, Pro, and Enterprise quotas, rate limit headers, and how to handle 429 Too Many Requests responses."
+description: "Rate limits of a QWED server: the per-key and global limits, the settings that change them, and how to handle 429 Too Many Requests responses."
 ---
 
-API rate limiting and quotas.
+You run the QWED server, so you set its rate limits. QWED has no plans or daily quotas.
 
 ## Default limits
 
-| Plan | Requests/min | Requests/day | Batch size |
-|------|--------------|--------------|------------|
-| **Free** | 60 | 1,000 | 10 |
-| **Pro** | 600 | 50,000 | 50 |
-| **Enterprise** | Unlimited | Unlimited | 100 |
+| Limit | Default | Setting | When exceeded |
+|-------|---------|---------|---------------|
+| Each API key | 100 requests/minute | `QWED_RATE_LIMIT_PER_KEY` | `429` |
+| All API keys together | 1,000 requests/minute | `QWED_RATE_LIMIT_GLOBAL` | `429` |
+| Natural-language and logic requests of each organization | 60 requests/minute | Fixed | Result with status `BLOCKED` |
+| Each client IP on anonymous `/auth/*` routes | 10 requests/minute | `QWED_RATE_LIMIT_PER_IP` | `429` |
 
-## Rate limit headers
+The per-key and global limits cover the `POST /verify/*` and `POST /verification-context/*` routes. Each server process counts them on its own, so more processes admit more requests. Set the variables in the server's environment and restart it.
 
-Every response includes rate limit headers:
-
-```
-X-RateLimit-Limit: 60
-X-RateLimit-Remaining: 45
-X-RateLimit-Reset: 1703073600
-```
-
-| Header | Description |
-|--------|-------------|
-| `X-RateLimit-Limit` | Max requests per window |
-| `X-RateLimit-Remaining` | Requests remaining |
-| `X-RateLimit-Reset` | Unix timestamp of reset |
+`POST /verify/batch` takes up to 100 items and counts as one request. Each natural-language or logic item in it also counts toward the organization's limit.
 
 ## Rate limit response
 
-When rate limited, you'll receive:
+The server answers `429 Too Many Requests`. The `Retry-After` header gives the seconds to wait:
 
-```json
-{
-  "error": {
-    "code": "QWED-005",
-    "message": "Rate limit exceeded",
-    "details": {
-      "limit": 60,
-      "reset_at": "2024-12-20T12:01:00Z",
-      "retry_after": 45
-    }
-  }
-}
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 42
+
+{"detail": "API key rate limit exceeded. Try again in 42 seconds."}
 ```
 
-HTTP Status: `429 Too Many Requests`
+For the global limit, `detail` starts with `Global rate limit exceeded.` The server sends no `X-RateLimit-*` headers.
+
+The Python client raises `httpx.HTTPStatusError` for a `429`. The TypeScript client throws `QWEDRateLimitError`.
 
 ## Best practices
 
-### 1. Implement exponential backoff
+### 1. Wait for `Retry-After`
 
 ```python
 import time
+import httpx
 
-def verify_with_retry(client, query, max_retries=3):
-    for attempt in range(max_retries):
+def verify_math_with_retry(client, expression, attempts=3):
+    for attempt in range(attempts):
         try:
-            return client.verify(query)
-        except RateLimitError as e:
-            wait = min(2 ** attempt, 60)
-            time.sleep(wait)
-    raise Exception("Max retries exceeded")
+            return client.verify_math(expression)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 429 or attempt == attempts - 1:
+                raise
+            # The server rounds Retry-After down, so wait one second more.
+            time.sleep(int(error.response.headers.get("Retry-After", "60")) + 1)
 ```
 
-### 2. Use batch endpoints
-
-Instead of individual requests:
-```python
-# ❌ 10 requests
-for item in items:
-    client.verify(item)
-
-# ✅ 1 request
-client.verify_batch(items)
-```
-
-### 3. Cache results
+### 2. Send a batch
 
 ```python
-import hashlib
+# One request for each item
+for expression in expressions:
+    client.verify_math(expression)
 
-cache = {}
-
-def cached_verify(client, query):
-    key = hashlib.sha256(query.encode()).hexdigest()
-    if key in cache:
-        return cache[key]
-    result = client.verify(query)
-    cache[key] = result
-    return result
+# One request for up to 100 items
+client.verify_batch([{"query": expression, "type": "math"} for expression in expressions])
 ```
-
-## Per-endpoint limits
-
-Some endpoints have specific limits:
-
-| Endpoint | Limit |
-|----------|-------|
-| `/verify/batch` | 100 items/request |
-| `/verify/consensus` | Per-tenant rate limit (same as default plan limits) |
-| `/agent/register` | 10/hour |
 
 ## Request size and time limits
 
-Beyond request-count quotas, the API enforces hard size and wall-clock bounds on expensive operations. These limits are fixed and apply to every plan tier.
+Beyond request counts, the API enforces hard size and wall-clock bounds on expensive operations.
 
 ### `/verify/stats` upload limits
 
@@ -188,14 +147,6 @@ The default in-memory rate limiter is thread-safe. All check-and-record operatio
 
 ## Fail-closed enforcement
 
-When using Redis-backed rate limiting, the rate limiter operates with a **fail-closed** policy. If the Redis backend encounters an error at runtime, requests are denied rather than allowed through. This ensures that a temporary Redis outage does not silently bypass rate limits.
+The organization limit on natural-language and logic requests uses Redis when it is available, so server processes share the count. It operates with a **fail-closed** policy. If the Redis backend encounters an error at runtime, requests are denied rather than allowed through. This ensures that a temporary Redis outage does not silently bypass rate limits.
 
 If Redis is unavailable at startup, an in-memory fallback is used until the service is restarted with a healthy Redis connection.
-
-## Enterprise options
-
-For higher limits, contact us for:
-- Custom rate limits
-- Dedicated infrastructure
-- SLA guarantees
-

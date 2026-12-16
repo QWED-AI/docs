@@ -44,22 +44,22 @@ QWED_API_KEY=qwed_prod_...
 **Example:**
 
 ```python
-from qwed.exceptions import QWEDError
 import logging
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
-try:
-    result = client.verify(query)
-    if result.verified:
-        return result.value
-    else:
-        logger.warning(f"Verification failed: {result.reason}")
-        return fallback_value()
-except QWEDError as e:
-    logger.error(f"QWED error: {e}")
-    alert_team(e)
-    return safe_default()
+def verified_or_none(client, expression):
+    try:
+        result = client.verify_math(expression)
+    except httpx.HTTPError as error:  # Timeouts, connection failures and HTTP error answers
+        logger.error("QWED request failed: %s", error)
+        return None
+    if not result.is_verified:
+        logger.warning("QWED did not admit the answer: %s", result.status)
+        return None
+    return result
 ```
 
 ### ✅ 4. Rate limiting
@@ -91,9 +91,9 @@ def should_use_qwed():
     return random.random() < 0.05  # 5% of requests
 
 if should_use_qwed():
-    result = qwed.verify(query)
+    result = client.verify_math(expression)
 else:
-    result = legacy_method(query)
+    result = legacy_method(expression)
 ```
 
 **Week 2-3: Increase to 25%, then 50%** **Week 4: Full rollout (100%)**
@@ -108,7 +108,7 @@ prod_result = existing_llm_call()
 
 # Shadow QWED verification (doesn't affect result)
 try:
-    qwed_result = qwed.verify(query)
+    qwed_result = client.verify_math(expression)
     log_comparison(prod_result, qwed_result)
 except Exception as e:
     log_error(e)  # Don't fail production
@@ -122,9 +122,9 @@ Use feature flags (LaunchDarkly, Split.io):
 
 ```python
 if feature_flags.is_enabled('qwed_verification', user_id):
-    result = qwed.verify(query)
+    result = client.verify_math(expression)
 else:
-    result = legacy_method(query)
+    result = legacy_method(expression)
 ```
 
 ---
@@ -134,47 +134,22 @@ else:
 ### Recommended settings
 
 ```python
-from qwed import QWEDClient
+import os
+
+from qwed_sdk import QWEDClient
 
 client = QWEDClient(
-    api_key=os.getenv("QWED_API_KEY"),
-    timeout=30,           # 30 seconds
-    max_retries=3,        # Retry failed requests
-    strict_mode=True,     # Fail on uncertainty
-    verbose=False         # Disable verbose logs in prod
+    api_key=os.environ["QWED_API_KEY"],
+    base_url=os.environ["QWED_BASE_URL"],
+    timeout=30,  # Seconds
 )
 ```
 
+The client doesn't retry. See [Rate limits](/api/rate-limits#1-wait-for-retry-after) for a retry on `429`.
+
 ### Environment-specific config
 
-```python
-# config.py
-import os
-
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
-
-QWED_CONFIG = {
-    "development": {
-        "api_key": os.getenv("QWED_DEV_KEY"),
-        "timeout": 60,
-        "verbose": True,
-    },
-    "staging": {
-        "api_key": os.getenv("QWED_STAGING_KEY"),
-        "timeout": 30,
-        "verbose": True,
-    },
-    "production": {
-        "api_key": os.getenv("QWED_PROD_KEY"),
-        "timeout": 30,
-        "verbose": False,
-    },
-}
-
-def get_qwed_client():
-    config = QWED_CONFIG[ENVIRONMENT]
-    return QWEDClient(**config)
-```
+Give each environment its own server address and API key in `QWED_BASE_URL` and `QWED_API_KEY`. The code above then stays the same everywhere.
 
 ---
 
@@ -208,7 +183,7 @@ def safe_verify(user_input):
         raise ValueError("Empty input")
     
     # Verify
-    result = qwed.verify(user_input)
+    result = client.verify_math(user_input)
     return result
 ```
 
@@ -216,12 +191,12 @@ def safe_verify(user_input):
 
 ```python
 def use_verified_output(result):
-    if not result.verified:
+    if not result.is_verified:
         # Don't use unverified output
         raise SecurityError("Verification failed")
     
     # Sanitize even verified output
-    safe_value = sanitize(result.value)
+    safe_value = sanitize(result.result)
     return safe_value
 ```
 
@@ -232,41 +207,31 @@ def use_verified_output(result):
 ### 1. Use batch processing
 
 ```python
-# ❌ Slow (N API calls)
-for query in queries:
-    result = qwed.verify(query)
+# ❌ One request for each item
+for expression in expressions:
+    result = client.verify_math(expression)
 
-# ✅ Fast (1 API call)
-results = qwed.verify_batch([
-    BatchItem(query=q, type="math") 
-    for q in queries
+# ✅ One request for up to 100 items
+batch = client.verify_batch([
+    {"query": expression, "type": "math"}
+    for expression in expressions
 ])
 ```
 
-### 2. Caching
-
-```python
-from functools import lru_cache
-
-@lru_cache(maxsize=1000)
-def cached_verify(query):
-    result = qwed.verify(query)
-    return result
-```
-
-### 3. Async processing
+### 2. Async processing
 
 ```python
 import asyncio
-from qwed import AsyncQWEDClient
+import os
 
-async def verify_async(queries):
-    client = AsyncQWEDClient(api_key="...")
-    
-    tasks = [client.verify(q) for q in queries]
-    results = await asyncio.gather(*tasks)
-    
-    return results
+from qwed_sdk import QWEDAsyncClient
+
+async def verify_all(expressions):
+    async with QWEDAsyncClient(
+        api_key=os.environ["QWED_API_KEY"],
+        base_url=os.environ["QWED_BASE_URL"],
+    ) as client:
+        return await asyncio.gather(*(client.verify_math(e) for e in expressions))
 ```
 
 ---
@@ -278,9 +243,11 @@ async def verify_async(queries):
 ```sql
 CREATE TABLE verification_logs (
     id SERIAL PRIMARY KEY,
-    query TEXT NOT NULL,
-    verified BOOLEAN NOT NULL,
-    evidence JSONB,
+    expression TEXT NOT NULL,
+    status TEXT NOT NULL,
+    admitted BOOLEAN NOT NULL,
+    proof_ref TEXT,
+    attestation TEXT,
     timestamp TIMESTAMPTZ DEFAULT NOW(),
     user_id INTEGER,
     duration_ms INTEGER
@@ -290,18 +257,18 @@ CREATE TABLE verification_logs (
 **Logging example:**
 
 ```python
-def verify_and_log(query, user_id):
+def verify_and_log(client, expression, user_id):
     start = time.time()
     
-    result = qwed.verify(query)
+    result = client.verify_math(expression)
     
     duration_ms = int((time.time() - start) * 1000)
     
     db.execute("""
         INSERT INTO verification_logs 
-        (query, verified, evidence, user_id, duration_ms)
-        VALUES (%s, %s, %s, %s, %s)
-    """, (query, result.verified, result.evidence, user_id, duration_ms))
+        (expression, status, admitted, proof_ref, attestation, user_id, duration_ms)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """, (expression, result.status, result.is_verified, result.proof_ref, result.attestation, user_id, duration_ms))
     
     return result
 ```
@@ -323,12 +290,10 @@ def verify_and_log(query, user_id):
 {
   "timestamp": "2026-01-02T23:00:00Z",
   "user_id": "user_123",
-  "query": "Calculate loan payment",
-  "verified": true,
-  "evidence": {
-    "calculated": 500.25,
-    "claimed": 500.25
-  },
+  "expression": "100 * 1.18 = 118",
+  "status": "VERIFIED",
+  "admitted": true,
+  "proof_ref": "sha256:...",
   "duration_ms": 234,
   "environment": "production"
 }
