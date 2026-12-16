@@ -13,7 +13,7 @@ description: "Fix common QWED Infra issues: Z3 solver errors, Terraform parsing 
 
 ### 2. Terraform parsing failures
 
-**Error:** `ParseError` **Cause:** Syntax error in `.tf` files, a directory with no `.tf` files, or input the parser refuses: `.tf.json` files, Terraform override files, module calls, an unmodelled resource that may grant access, or template directives in a policy document. See [TerraformParser and unmodelled declarations](/infra/guards#terraformparser-and-unmodelled-declarations). **Fix:** Validate your terraform code with `terraform validate`. The parser fails closed — it raises `ParseError` with a full error list rather than silently skipping problematic blocks.
+**Error:** `ParseError` **Cause:** Syntax error in `.tf` files, a directory with no `.tf` files, or input the parser refuses: `.tf.json` files, Terraform override files, module calls, an unmodelled resource that may grant access, or template directives in a policy document. See [TerraformParser and unmodelled declarations](/infra/guards#terraformparser-and-unmodelled-declarations). **Fix:** Validate your terraform code with `terraform validate`. The parser fails closed — it raises `ParseError` with a full error list rather than silently skipping problematic blocks. If the error says that an `aws_iam_policy` isn't valid JSON but `terraform validate` passes, the cause is probably `python-hcl2` 8: see [Parsing Terraform](/infra/examples#1-parsing-terraform).
 
 ### 3. Missing pricing data
 

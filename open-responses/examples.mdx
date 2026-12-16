@@ -1,11 +1,11 @@
 ---
 sidebar_position: 5
-title: "QWED Open Responses examples for verified AI agents"
+title: "QWED Open Responses examples for AI agents"
 sidebarTitle: "Examples and use cases"
 description: "Real-world QWED Open Responses examples for verified AI agents, covering MathGuard, SchemaGuard, ToolGuard, and end-to-end tool-call verification patterns."
 ---
 
-Real-world examples of using QWED Open Responses for agent verification.
+Most examples show one guard on a typical agent task, with the result that your code gets back. The comments show what `qwed-open-responses` 0.6.2 prints. For every option, see the [guards reference](/open-responses/guards).
 
 ---
 
@@ -13,7 +13,7 @@ Real-world examples of using QWED Open Responses for agent verification.
 
 ### Scenario
 
-An AI agent helps users with financial calculations. Need to verify math before returning results.
+An AI agent adds up invoices for users. Its arithmetic can be wrong even when the answer looks tidy, so check the structure and the total before you return either.
 
 ### Setup
 
@@ -87,7 +87,7 @@ print(result.guard_results[1].details["errors"])
 
 ### Scenario
 
-Agent has access to shell commands. Need to prevent dangerous operations.
+An agent can call tools that run shell commands and database queries. Block the tools it must never use, and block dangerous arguments in the tools that it may use.
 
 ### Setup
 
@@ -155,7 +155,7 @@ print(result.verified)
 
 ### Scenario
 
-Healthcare AI generating patient summaries. Must not leak PII.
+A healthcare assistant writes patient summaries. A summary must not carry identifiers such as a social security number, even when the source record does.
 
 ### Setup
 
@@ -220,7 +220,7 @@ SafetyGuard detects PII but does not redact it. Redact in your own code before y
 
 ### Scenario
 
-Order processing agent. States must follow valid transitions.
+An agent moves orders through fulfilment. An order can't go from delivered back to pending, whatever the agent says, so check each change against a list of allowed ones.
 
 ### Setup
 
@@ -283,6 +283,10 @@ print(result.guard_results[0].details["valid_next_states"])
 
 ## Example 5: LangChain integration
 
+### Scenario
+
+A LangChain agent picks its own tools while it runs. Attach the guards as a callback, and they check each tool call before the tool runs.
+
 ### Full agent with verification
 
 ```python
@@ -335,7 +339,7 @@ MathGuard is not in this callback. It checks a response's `output`, not tool-cal
 
 ### Scenario
 
-Prevent runaway API costs from agent loops.
+An agent that loops can spend money with every call. Stop it once the session has used its budget.
 
 ### Setup
 
@@ -373,7 +377,7 @@ print(result.guard_results[0].details["issues"][0]["details"])
 
 ### Scenario
 
-Ensure tool arguments match expected types.
+An agent calls a payment tool with arguments it wrote itself. Check the type, format and range of each one before the money moves.
 
 ### Setup
 
