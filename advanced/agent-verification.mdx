@@ -21,7 +21,7 @@ QWED Agent Verification provides:
 ## Registering an agent
 
 <Note>
-These examples use `AgentService` from the `qwed` package. It runs in your own process and keeps agents, budgets, and conversation state in memory. The Python SDK's `QWEDClient` has no agent methods. A QWED server registers agents with [`POST /agents/register`](/api/endpoints#post-%2Fagents%2Fregister) and verifies their requests with [`POST /agents/{agent_id}/verify`](/api/endpoints#post-%2Fagents%2F%2Fverify).
+These examples use `AgentService` from the `qwed` package. It runs in your own process and keeps agents, budgets, and conversation state in memory. The Python SDK's `QWEDClient` has no agent methods. A QWED server registers agents with [`POST /agents/register`](/api/admin-endpoints#post-%2Fagents%2Fregister) and verifies their requests with [`POST /agents/{agent_id}/verify`](/api/admin-endpoints#post-%2Fagents%2F%2Fverify).
 </Note>
 
 ```python
@@ -52,7 +52,7 @@ print(agent["agent_token"])  # qwed_agent_xyz...
 The examples below use this `agent_id`.
 
 <Warning>
-With a QWED server, the `agent_token` that `POST /agents/register` returns is shown only once. QWED stores an HMAC-SHA256 digest of it, keyed with `QWED_API_KEY_LOOKUP_SECRET`, so it can't be retrieved later. To replace a lost or exposed token, call [`POST /agents/{agent_id}/token/reissue`](/api/endpoints#post-%2Fagents%2F%2Ftoken%2Freissue). The old token stops working.
+With a QWED server, the `agent_token` that `POST /agents/register` returns is shown only once. QWED stores an HMAC-SHA256 digest of it, keyed with `QWED_API_KEY_LOOKUP_SECRET`, so it can't be retrieved later. To replace a lost or exposed token, call [`POST /agents/{agent_id}/token/reissue`](/api/admin-endpoints#post-%2Fagents%2F%2Ftoken%2Freissue). The old token stops working.
 </Warning>
 
 ## Verifying actions
@@ -312,7 +312,7 @@ for entry in client.get_agent_activity(agent_id, limit=10):
     print(entry["timestamp"], entry["action_type"], entry["decision"], entry["risk_level"])
 ```
 
-A QWED server keeps its own activity log for agents registered with the server. `AgentService` doesn't register agents with the server, so register the agent with [`POST /agents/register`](/api/endpoints#post-%2Fagents%2Fregister) and set `QWED_AGENT_ID` and `QWED_AGENT_TOKEN` to the `agent_id` and `agent_token` it returned before you run this example.
+A QWED server keeps its own activity log for agents registered with the server. `AgentService` doesn't register agents with the server, so register the agent with [`POST /agents/register`](/api/admin-endpoints#post-%2Fagents%2Fregister) and set `QWED_AGENT_ID` and `QWED_AGENT_TOKEN` to the `agent_id` and `agent_token` it returned before you run this example.
 
 ```python
 import os
@@ -333,7 +333,7 @@ for entry in response.json()["activities"]:
     print(f"{entry['timestamp']}: {entry['type']} -> {entry['status']}")
 ```
 
-An agent reads its own activity with its token. Organization owners and admins can also list every agent in their organization with [`GET /agents`](/api/endpoints#get-%2Fagents) and read any of those agents' activity with an API key or a signed-in session, without the agent's token:
+An agent reads its own activity with its token. Organization owners and admins can also list every agent in their organization with [`GET /agents`](/api/admin-endpoints#get-%2Fagents) and read any of those agents' activity with an API key or a signed-in session, without the agent's token:
 
 ```bash
 # List your organization's agents (owner or admin)
@@ -345,7 +345,7 @@ curl --fail-with-body "http://localhost:8000/agents/42/activity?limit=50" \
   -H "X-API-Key: $QWED_API_KEY"
 ```
 
-`limit` accepts `1` to `200`. See [`GET /agents/{agent_id}/activity`](/api/endpoints#get-%2Fagents%2F%2Factivity) for the access rules and status codes.
+`limit` accepts `1` to `200`. See [`GET /agents/{agent_id}/activity`](/api/admin-endpoints#get-%2Fagents%2F%2Factivity) for the access rules and status codes.
 
 ## Runtime hardening
 

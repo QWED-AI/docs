@@ -52,7 +52,7 @@ if response["admission"] == "ADMIT":
 - **Batch math signing failure is `BLOCKED`.** It was `UNVERIFIABLE`. The attestation's engine is `math` (was `batch_math`).
 - **`POST /agents/{agent_id}/verify`** returns the enforced result with its `admission`, not the control plane's raw response, which could still say `VERIFIED` after enforcement blocked it. The agent activity log records the same response.
 
-See [`POST /verify/batch`](/api/endpoints#post-%2Fverify%2Fbatch), [`POST /agents/{agent_id}/verify`](/api/endpoints#post-%2Fagents%2F%2Fverify), and [Attestation enforcement](/api/endpoints#attestation-enforcement).
+See [`POST /verify/batch`](/api/endpoints#post-%2Fverify%2Fbatch), [`POST /agents/{agent_id}/verify`](/api/admin-endpoints#post-%2Fagents%2F%2Fverify), and [Attestation enforcement](/api/endpoints#attestation-enforcement).
 
 ---
 
@@ -76,7 +76,7 @@ The entry hash covers `admission`, `api_key_id`, and `verifier_version`. QWED ad
 **Don't roll back past this release.** Upgrade every QWED process together. An older release can't verify rows written with the new fields. When such a row is an organization's chain head, the older release refuses every further append for that organization and its verify routes return `500` (fail closed).
 </Warning>
 
-See [Audit endpoints](/api/authentication#audit-endpoints), [`GET /admin/security/events`](/api/endpoints#get-%2Fadmin%2Fsecurity%2Fevents), and [Audit trail verification](/advanced/compliance#audit-trail-verification).
+See [Audit endpoints](/api/authentication#audit-endpoints), [`GET /admin/security/events`](/api/admin-endpoints#get-%2Fadmin%2Fsecurity%2Fevents), and [Audit trail verification](/advanced/compliance#audit-trail-verification).
 
 ---
 
@@ -288,7 +288,7 @@ curl --fail-with-body -H "Authorization: Bearer $QWED_SESSION_TOKEN" \
   "http://localhost:8000/admin/compliance/verify-trail"
 ```
 
-See [Session sign-in for admin endpoints](/api/endpoints#session-sign-in-for-admin-endpoints) and [`GET /admin/compliance/verify-trail`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail).
+See [Session sign-in for admin endpoints](/api/admin-endpoints#session-sign-in-for-admin-endpoints) and [`GET /admin/compliance/verify-trail`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail).
 
 ---
 
@@ -341,7 +341,7 @@ See [Security activity summary](/advanced/compliance#1-security-activity-summary
 - **Role checks on `/auth/api-keys` and `/audit` (#483).** These routes previously required only a signed-in user, so any role could create keys, list and revoke every key in the organization, and export the audit log. Now creating a key needs `member` or higher. Members and viewers list and revoke only their own keys. Admins can revoke keys of users who don't rank higher, and owners can revoke any key in the organization. Every role can read audit logs. `GET /audit/export` and `POST /audit/seed` need `admin` or `owner`. See [Roles on API-key and audit routes](/api/authentication#roles-on-api-key-and-audit-routes).
 - **Fail-closed user checks (#483).** An inactive user, an inactive or missing organization, or an unknown role gets `403 Forbidden`. A member or viewer gets `404 Not Found` for another user's key. An invalid key ID returns `404 Not Found` instead of a server error.
 - **Agent tokens stored as keyed digests (#487).** QWED stores agent tokens as HMAC-SHA256 digests keyed with `QWED_API_KEY_LOOKUP_SECRET`, instead of plain text. A token is shown only once, at registration or re-issue. At startup, the server hashes existing plaintext tokens in place, so they keep working. Changing `QWED_API_KEY_LOOKUP_SECRET` now invalidates agent tokens as well as API keys. See [Agent token storage](/api/authentication#agent-token-storage).
-- **New `POST /agents/{agent_id}/token/reissue` (#487).** Members and above can issue a new token for an agent in their own organization. The old token stops working. Another organization's agent returns `404 Not Found`. See [`POST /agents/{agent_id}/token/reissue`](/api/endpoints#post-%2Fagents%2F%2Ftoken%2Freissue).
+- **New `POST /agents/{agent_id}/token/reissue` (#487).** Members and above can issue a new token for an agent in their own organization. The old token stops working. Another organization's agent returns `404 Not Found`. See [`POST /agents/{agent_id}/token/reissue`](/api/admin-endpoints#post-%2Fagents%2F%2Ftoken%2Freissue).
 
 ---
 
@@ -508,7 +508,7 @@ See [Verification Context specification](/specs/verification-context), [Go SDK](
 
 - **Request bodies are capped and blocking work runs off the event loop** (#447). See [Request limits](/api/endpoints#request-limits).
 - **Concurrent sandbox containers are bounded** (#448). See [Availability limits](/advanced/self-hosting#availability-limits).
-- **API-key rotation is atomic** (#453). QWED revokes the old key and mints the replacement in one transaction, so concurrent rotations of the same key mint exactly one replacement. Rotating a key that is already inactive or revoked mints nothing and returns `404 Not Found`. See [`POST /admin/keys/rotate`](/api/endpoints#post-%2Fadmin%2Fkeys%2Frotate).
+- **API-key rotation is atomic** (#453). QWED revokes the old key and mints the replacement in one transaction, so concurrent rotations of the same key mint exactly one replacement. Rotating a key that is already inactive or revoked mints nothing and returns `404 Not Found`. See [`POST /admin/keys/rotate`](/api/admin-endpoints#post-%2Fadmin%2Fkeys%2Frotate).
 
 ### Credential handling
 

@@ -21,7 +21,7 @@ The summary is not a SOC 2 report or an auditor's attestation. A SOC 2 report is
 
 **Prerequisites:**
 
-- An API key whose owner has the `owner` or `admin` role, or a signed-in session (`Authorization: Bearer <jwt_token>`) for an `owner` or `admin`. See [Session sign-in for admin endpoints](/api/endpoints#session-sign-in-for-admin-endpoints).
+- An API key whose owner has the `owner` or `admin` role, or a signed-in session (`Authorization: Bearer <jwt_token>`) for an `owner` or `admin`. See [Session sign-in for admin endpoints](/api/admin-endpoints#session-sign-in-for-admin-endpoints).
 - `QWED_AUDIT_SECRET_KEY` set on the server. Without it, the audit trail check can't run and `audit_trail.status` is `NOT_VERIFIED`.
 
 **API endpoint:**
@@ -182,7 +182,7 @@ GET /admin/compliance/verify-trail?start={start}&end={end}
 - With neither `start` nor `end`: `"Signature and hash-chain check of every audit entry recorded for the organisation. It does not show that every request was recorded."`
 - With `start`, `end`, or both: `"Signature and hash-chain check of the audit entries recorded in the period. It does not show that every request was recorded."`
 
-The response also reports `status` (`VERIFIED`, `NO_ENTRIES`, or `NOT_VERIFIED`), the entry counts, and `first_failed_entry_id`, so you can see where the chain stops checking out. See [`GET /admin/compliance/verify-trail`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail).
+The response also reports `status` (`VERIFIED`, `NO_ENTRIES`, or `NOT_VERIFIED`), the entry counts, and `first_failed_entry_id`, so you can see where the chain stops checking out. See [`GET /admin/compliance/verify-trail`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fverify-trail).
 
 ```bash
 curl --fail-with-body -H "X-API-Key: qwed_live_your_admin_key" \
@@ -249,7 +249,7 @@ ID,Timestamp,User ID,API Key ID,Verifier Version,Domain,Query,Verdict,Admission,
 
 The `Chain Status` column shows `Chained` for rows that carry a hash and `Legacy` for rows written before the hash chain. `Chained` only means a hash is present. The export does not re-verify the chain. Use `GET /admin/compliance/verify/{log_id}` or `verify_audit_trail` to verify rows.
 
-See [`GET /admin/compliance/export/csv`](/api/endpoints#get-%2Fadmin%2Fcompliance%2Fexport%2Fcsv) for every column.
+See [`GET /admin/compliance/export/csv`](/api/admin-endpoints#get-%2Fadmin%2Fcompliance%2Fexport%2Fcsv) for every column.
 
 ---
 
