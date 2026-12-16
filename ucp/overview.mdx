@@ -250,15 +250,20 @@ The action runs `UCPVerifier.verify_checkout()` on each checkout. At `v0.5.0`, t
 
 ### Exit codes
 
-The step passes with exit code 0 when every checkout verifies. An empty list (`[]`) also exits 0, because there is nothing to check, so make sure the file holds your checkouts.
+The step passes with exit code 0 when every checkout verifies.
 
 The step fails with exit code 1 when:
 
-- Any checkout fails verification
+- Any checkout fails verification. An empty object (`{}`), or an object that is not a checkout such as `{"transactions": []}`, fails verification
 - The `transaction-file` argument is missing
 - The path resolves outside `$GITHUB_WORKSPACE`
 - The file is missing or is a directory
-- The file is not valid JSON, or an entry in it is not a JSON object
+- The file is not valid JSON. An empty file, or one that starts with a byte order mark, counts as invalid JSON
+- The file, or an entry in its list, is not a JSON object (for example `null`, `0`, `""`, `false` or `[[]]`)
+
+<Warning>
+An empty list (`[]`) gives a different result depending on the release. From v0.2.0 to v0.6.0, including the `v0.5.0` pin above, the step exits 0 for an empty list although it checked nothing, so make sure the file holds your checkouts. In releases after v0.6.0, an empty list fails the step with exit code 1. The action prints `No transactions to verify: the file holds an empty list.` and writes `No transactions verified` to the job summary.
+</Warning>
 
 The action writes each failed checkout, with its reason, to the job summary.
 
