@@ -10,7 +10,7 @@ These endpoints manage agents, read metrics and audit records, and run admin tas
 
 ### POST /agents/register
 
-Register a new AI agent with QWED for verified agentic workflows.
+Register a new AI agent with QWED for verified agentic workflows. The caller must be an `owner` or `admin` of the organization, with an API key (`X-API-Key`) or a signed-in session (`Authorization: Bearer <jwt_token>`).
 
 **Request:**
 
@@ -242,6 +242,8 @@ Gate on `admission`, not `status`. A natural-language verdict covers the express
 ### POST /agents/{agent_id}/tools/{tool_name}
 
 Submit an agent tool call for risk evaluation before execution. Unknown tools (not on the safe or dangerous operations list) are denied by default, regardless of risk score. See [tool approval policy](/advanced/agent-verification#tool-approval-policy) for details.
+
+Send the agent's own token in the `X-Agent-Token` header. A wrong token, or another agent's, returns `401`. A refused tool call returns `403` with the reason in `detail`.
 
 **Request:**
 
@@ -495,17 +497,20 @@ QWED writes rows newest first, ordered by timestamp and then by ID. Both CSV exp
 | `Is Verified (legacy)` | `Yes` or `No`, from the row's `is_verified` flag. Each route sets this flag by its own rule. It is neither the verdict nor the admission |
 | `Result` | The stored result, in full |
 | `Latency (ms)` | The stored latency, as `latency_ms` on `/audit/logs`: whole milliseconds from the start of the HTTP request to when QWED began writing the audit row, before it waits for the append lock. Empty for rows written outside a request or before QWED recorded latency |
+| `Engine Versions` | The engine releases installed when the row was written, as `engine_versions` on `/audit/logs` |
+| `Proof Evidence` | The exact text whose SHA-256 is the row's `proof_ref`, when it was stored |
+| `Proof Evidence Chars` | The length of that text in characters, also when it was too long to store |
 | `Entry Hash` | The row's hash in the signed audit chain |
 | `HMAC Signature` | The row's full HMAC-SHA256 signature |
 | `Chain Status` | `Chained` when the row carries a hash, `Legacy` when it was written before the API used the hash chain |
 
 A value that QWED didn't record is an empty cell. QWED doesn't truncate any cell. `Chained` doesn't mean the row was verified. Use [`GET /admin/compliance/verify/{log_id}`](#get-%2Fadmin%2Fcompliance%2Fverify%2F) or [`GET /admin/compliance/verify-trail`](#get-%2Fadmin%2Fcompliance%2Fverify-trail) to verify rows.
 
-The query and result are caller-controlled. To stop spreadsheet software from running a cell as a formula, QWED prefixes an apostrophe (`'`) to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed. Strip that apostrophe if you compare a cell with the stored value.
+The query and result are caller-controlled. To stop spreadsheet software from running a cell as a formula, QWED prefixes an apostrophe (`'`) to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed. To compare a cell with a stored value, apply the same rule to the stored value first. Don't strip the apostrophe from the cell, because the stored value can start with one of its own.
 
 #### Row cap
 
-Each export holds at most the newest 1,000 rows in the period. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`. CORS exposes this header, so a browser client on another allowed origin can read it. To export older rows, request again with `end` set to the oldest `Timestamp` in the file, and skip rows whose `ID` you already have.
+Each export holds at most the newest 1,000 rows in the period. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`. CORS exposes this header, so a browser client on another allowed origin can read it. To export older rows, request again with `end` set to the oldest `Timestamp` in the file, and skip rows whose `ID` you already have. If that returns no new rows while `X-Export-Truncated` is still `true`, more than 1,000 rows share one timestamp, and this export can't go past them. Page through [`GET /audit/logs`](/api/authentication#get-%2Faudit%2Flogs) instead.
 
 ### GET /admin/compliance/verify/{log_id}
 
@@ -575,7 +580,7 @@ Return a security activity summary for your organization over the last 90 days. 
 QWED computes every value from its own records. The response has `report_type` `"Security activity summary"`, `report_version` `"2.0"`, and a `disclaimer` stating that it is not a SOC 2 report or an auditor's attestation. The path keeps `soc2` for compatibility.
 
 - `metrics` counts verifications, security events (`security_events_by_type` groups them by recorded event type), active users, and active API keys.
-- `audit_trail` checks the signature and hash chain of every audit entry in the period. `status` is `VERIFIED` (with `evidence` and a `sha256:` `proof_ref`), `NO_ENTRIES`, or `NOT_VERIFIED`. The check fails closed: any failed or legacy entry, or a check that can't run (for example, `QWED_AUDIT_SECRET_KEY` unset), returns `NOT_VERIFIED`.
+- `audit_trail` checks the signature and hash chain of every audit entry in the period. `status` is `VERIFIED` (with `evidence` and a `sha256:` `proof_ref`), `NO_ENTRIES`, or `NOT_VERIFIED`. The check fails closed: any failed or legacy entry, or a check that can't run, returns `NOT_VERIFIED`.
 
 ```bash
 curl --fail-with-body -H "X-API-Key: qwed_live_your_key" \
@@ -777,7 +782,7 @@ A 200 acknowledges a **verified receipt**, not that downstream revocation has fi
 - **Owner email:** sent to the key's user, or to the organization's first active owner or admin as a fallback. SMTP has a 10-second timeout. A failed notification never rolls back the revocation.
 - **Already-revoked key or unknown token:** no revocation or owner notification. Redeliveries are idempotent and never send a second email. When false-positive feedback is enabled (next bullet), QWED still reports a label for the match — for an unknown token, `false_positive`.
 - **Test keys:** registered scanner patterns cover `qwed_live_` keys only, so `qwed_test_` keys are not reported. The revocation sink itself does not filter by prefix.
-- **False-positive feedback (opt-in):** when `QWED_LEAK_FEEDBACK_ENABLED=true`, QWED sends a `true_positive` or `false_positive` label per match to `QWED_LEAK_FEEDBACK_URL` after the revocation attempt. Items carry SHA-256 token hashes unless `QWED_LEAK_FEEDBACK_SEND_RAW=true` is set with an HTTPS URL.
+- **False-positive feedback (opt-in):** when `QWED_LEAK_FEEDBACK_ENABLED=true`, QWED sends a `true_positive` or `false_positive` label per match to `QWED_LEAK_FEEDBACK_URL` after the revocation attempt. Items carry SHA-256 token hashes by default. With `QWED_LEAK_FEEDBACK_SEND_RAW=true` and an HTTPS URL, they carry the plaintext token. With `QWED_LEAK_FEEDBACK_SEND_RAW=true` and any other URL, QWED sends nothing.
 
 See [Automatic revocation of leaked keys](/advanced/security-hardening#automatic-revocation-of-leaked-keys) and [False-positive feedback reporter](/advanced/security-hardening#false-positive-feedback-reporter) for details.
 
