@@ -19,7 +19,7 @@ Register a new AI agent with QWED for verified agentic workflows. The caller mus
   "name": "FinanceBot",
   "agent_type": "semi_autonomous",
   "description": "Financial analysis agent",
-  "permissions": ["math", "logic", "code"],
+  "permissions": ["use_tool_query_data"],
   "max_cost_per_day": 50.0
 }
 ```
@@ -29,8 +29,8 @@ Register a new AI agent with QWED for verified agentic workflows. The caller mus
 | `name` | string | Yes | — | Agent display name |
 | `agent_type` | string | No | `autonomous` | `autonomous`, `semi_autonomous`, or `assistant` |
 | `description` | string | No | — | Agent description |
-| `permissions` | array | No | `[]` | Allowed verification engine names (e.g., `math`, `logic`, `code`) |
-| `max_cost_per_day` | float | No | `100.0` | Daily budget cap in USD |
+| `permissions` | array | No | `[]` | The tools the agent may call, each once: `use_tool_get_weather`, `use_tool_log_message`, `use_tool_query_data`, `use_tool_read_database`, `use_tool_search_web` or `use_tool_send_email`. Any other name returns `422`. An agent needs no permission to call `/agents/{agent_id}/verify` |
+| `max_cost_per_day` | float | No | `100.0` | Daily budget cap in USD, above 0 and at most 10,000 |
 
 **Agent types:**
 
@@ -45,7 +45,7 @@ Register a new AI agent with QWED for verified agentic workflows. The caller mus
 ```json
 {
   "agent_id": 42,
-  "agent_token": "qwed_agent_...",
+  "agent_token": "agent_...",
   "name": "FinanceBot",
   "type": "semi_autonomous",
   "status": "active",
@@ -133,7 +133,7 @@ curl --fail-with-body -X POST http://localhost:8000/agents/42/token/reissue \
 ```json
 {
   "agent_id": 42,
-  "agent_token": "qwed_agent_...",
+  "agent_token": "agent_...",
   "message": "Agent token re-issued. Store it securely; the previous token no longer works."
 }
 ```
@@ -155,7 +155,7 @@ Verify a claim using an agent token. Creates an auditable record tied to the age
 
 <Warning>**Breaking change (v5.0.0):** The `security_checks` request field has been removed. Security checks are now mandatory and enforced server-side. You no longer need to (or can) opt in to exfiltration or MCP poison checks.</Warning>
 
-<Warning>**Breaking change (v5.0.0):** The `context` field with `conversation_id` and `step_number` is now required for all agent action verification requests. Requests without these fields are rejected with error code `QWED-AGENT-CTX-001`. See [conversation controls](/advanced/agent-verification#conversation-controls) for details.</Warning>
+<Warning>This route doesn't read `context`. It doesn't check step numbers, and it doesn't detect replays or loops: the same request sent twice is verified twice. Only the Python [`AgentService`](/advanced/agent-verification#conversation-controls) class, which runs in your own process, has those checks. Earlier versions of this page said that the route enforces them.</Warning>
 
 **Request:**
 
@@ -163,12 +163,6 @@ Verify a claim using an agent token. Creates an auditable record tied to the age
 {
   "query": "What is 15% of 200?",
   "provider": "openai",
-  "context": {
-    "conversation_id": "conv_abc123",
-    "step_number": 1,
-    "pre_action_state_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "state_source": "db_snapshot"
-  },
   "tool_schema": {
     "name": "fetch_report",
     "description": "Fetch quarterly report data"
@@ -180,17 +174,12 @@ Verify a claim using an agent token. Creates an auditable record tied to the age
 |-----------|------|----------|-------------|
 | `query` | string | Yes | The claim to verify |
 | `provider` | string | No | LLM provider preference |
-| `context` | object | Yes | Action context — see below |
-| `context.conversation_id` | string | Yes | Unique identifier for the conversation/session |
-| `context.step_number` | integer | Yes | Monotonically increasing step counter (>= 1) |
-| `context.pre_action_state_hash` | string | Conditional | SHA-256 hex digest (64 lowercase hex characters) of the world state before the action. Must be provided together with `state_source`. Enables [LOOP-004](/specs/agent#9-4-progress-aware-doom-loop-detection-loop-004) detection |
-| `context.state_source` | string | Conditional | Declares how `pre_action_state_hash` was derived. One of: `file_tree`, `db_snapshot`, `conversation_digest`, `git_tree`, `custom`. Must be provided together with `pre_action_state_hash` |
 | `tool_schema` | object | No | MCP tool definition to scan. When provided, `MCPPoisonGuard` runs automatically |
 
 **Headers:**
 
 ```text
-X-Agent-Token: qwed_agent_...
+X-Agent-Token: agent_...
 ```
 
 **Security behavior:**
@@ -243,7 +232,7 @@ Gate on `admission`, not `status`. A natural-language verdict covers the express
 
 Submit an agent tool call for risk evaluation before execution. Unknown tools (not on the safe or dangerous operations list) are denied by default, regardless of risk score. See [tool approval policy](/advanced/agent-verification#tool-approval-policy) for details.
 
-Send the agent's own token in the `X-Agent-Token` header. A wrong token, or another agent's, returns `401`. A refused tool call returns `403` with the reason in `detail`.
+Send the agent's own token in the `X-Agent-Token` header. A wrong token, or another agent's, returns `401`. A refused tool call returns `403` with the reason in `detail`. The agent needs the permission `use_tool_<tool_name>`, which you give it at [registration](#post-%2Fagents%2Fregister).
 
 **Request:**
 
@@ -260,7 +249,8 @@ Send the agent's own token in the `X-Agent-Token` header. A wrong token, or anot
 
 | Outcome | When |
 |---------|------|
-| Approved | Tool is on the safe operations list |
+| Refused (no permission) | The agent doesn't have `use_tool_<tool_name>` |
+| Approved | Tool is on the safe operations list, and the agent has the permission |
 | Blocked (manual approval required) | Tool is on the dangerous operations list |
 | Blocked (default-deny) | Tool is not on either list |
 
@@ -275,7 +265,7 @@ An agent can read its own activity with its token. An owner or admin can read th
 **Headers (one of):**
 
 ```text
-X-Agent-Token: qwed_agent_...
+X-Agent-Token: agent_...
 X-API-Key: <api_key>
 Authorization: Bearer <jwt_token>
 ```
@@ -566,7 +556,7 @@ An unchained row after a chained row is not legacy. It fails verification. See [
 
 Write 10 sample audit rows for your organization through the signed hash chain. Use this only in development. Each row is marked `{"sample": true}` in its result and timestamped when written.
 
-The route is disabled by default. Set `QWED_ENABLE_AUDIT_SEED=1` on the server to enable it.
+The route is disabled by default. Set `QWED_ENABLE_AUDIT_SEED=1` on the server to enable it. The caller must be a signed-in `owner` or `admin` (`Authorization: Bearer <jwt_token>`). An API key alone returns `401`.
 
 | Status | Description |
 |--------|-------------|

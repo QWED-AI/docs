@@ -21,7 +21,7 @@ QWED Agent Verification provides:
 ## Registering an agent
 
 <Note>
-These examples use `AgentService` from the `qwed` package. It runs in your own process and keeps agents, budgets, and conversation state in memory. The Python SDK's `QWEDClient` has no agent methods. A QWED server registers agents with [`POST /agents/register`](/api/admin-endpoints#post-%2Fagents%2Fregister) and verifies their requests with [`POST /agents/{agent_id}/verify`](/api/admin-endpoints#post-%2Fagents%2F%2Fverify).
+These examples use `AgentService` from the `qwed` package. It runs in your own process and keeps agents, budgets, and conversation state in memory. The server's routes don't have its conversation, replay and loop checks. The Python SDK's `QWEDClient` has no agent methods. A QWED server registers agents with [`POST /agents/register`](/api/admin-endpoints#post-%2Fagents%2Fregister) and verifies their requests with [`POST /agents/{agent_id}/verify`](/api/admin-endpoints#post-%2Fagents%2F%2Fverify).
 </Note>
 
 ```python
@@ -191,7 +191,7 @@ The guard tracks a sliding window of the last 20 action+state fingerprints per c
 
 - `pre_action_state_hash` must be a 64-character lowercase hex SHA-256 digest
 - Both `pre_action_state_hash` and `state_source` must be provided together — supplying only one is rejected
-- During gradual rollout, both fields are optional. When the server enables `DOOM_LOOP_GUARD_REQUIRED`, they become mandatory
+- During gradual rollout, both fields are optional. When `AgentService.DOOM_LOOP_GUARD_REQUIRED` is `True`, they become mandatory
 
 <Note>
 LOOP-004 fingerprints are only committed to the sliding window when the action decision is `APPROVED`. Denied and pending actions do not affect the history, preventing false positives from rejected retries.

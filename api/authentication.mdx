@@ -48,7 +48,7 @@ QWED API keys use a fixed prefix followed by a fixed-length body. The prefix tel
 |--------|------|
 | `qwed_live_` | Production API key (v2 or legacy v1 body) |
 | `qwed_test_` | Non-production test/sandbox key |
-| `qwed_agent_` | Agent token |
+| `agent_` | Agent token |
 
 ### Production key versions
 
@@ -191,22 +191,39 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 Agent tokens are separate from API keys and are used for agent-specific endpoints.
 
 ```python
-# Register agent (requires API key auth)
-response = client.register_agent(name="MyBot", ...)
-agent_token = response["agent_token"]  # qwed_agent_...
+import os
 
-# Use agent token via X-Agent-Token header
-client.verify_action(
-    agent_id=response["agent_id"],
-    action={...}
+import httpx
+
+BASE_URL = "http://localhost:8000"
+
+# Register the agent. The API key's owner must be an owner or admin.
+response = httpx.post(
+    f"{BASE_URL}/agents/register",
+    headers={"X-API-Key": os.environ["QWED_API_KEY"]},
+    json={"name": "MyBot"},
 )
+response.raise_for_status()
+agent = response.json()
+
+# Use the agent's token in the X-Agent-Token header
+response = httpx.post(
+    f"{BASE_URL}/agents/{agent['agent_id']}/verify",
+    headers={"X-Agent-Token": agent["agent_token"]},
+    json={"query": "What is 2+2?"},
+    timeout=60,
+)
+response.raise_for_status()
+print(response.json()["admission"])
 ```
+
+`QWEDClient` has no agent methods.
 
 Agent tokens are passed via the `X-Agent-Token` header:
 
 ```bash
 curl -X POST http://localhost:8000/agents/42/verify \
-  -H "X-Agent-Token: qwed_agent_..." \
+  -H "X-Agent-Token: agent_..." \
   -H "Content-Type: application/json" \
   -d '{"query": "What is 2+2?"}'
 ```
