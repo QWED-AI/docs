@@ -121,21 +121,20 @@ Pass the secrets from your shell, so no value is written into the command:
 ```bash
 # Generate each secret once and keep it. Changing the lookup or audit key later
 # invalidates existing API keys or audit signatures.
-for name in API_KEY_SECRET QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
+for name in QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
   export "$name=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 done
 
 docker run -d -p 8000:8000 \
   -v qwed-data:/var/lib/qwed \
   -e QWED_CORS_ORIGINS="https://app.yourcompany.com" \
-  -e API_KEY_SECRET \
   -e QWED_JWT_SECRET_KEY \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
-  qwedai/qwed-verification:11.0.0
+  qwedai/qwed-verification:17.0.2
 ```
 
-The server refuses to start without any of `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag above, also refuse to start without `API_KEY_SECRET`. v16.0.0 and later ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
+The server refuses to start without any of `QWED_CORS_ORIGINS`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET` and `QWED_AUDIT_SECRET_KEY`, and `QWED_API_KEY_LOOKUP_SECRET` must differ from `QWED_JWT_SECRET_KEY`. Server images from 8.0.0 to 15.0.1 also refuse to start without `API_KEY_SECRET`. Also set `QWED_SIGNING_KEY` (an EC P-256 key), or attestations stop verifying after a restart or on another replica.
 
 The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. If you keep the values in a `.env` file instead, pass it with `--env-file .env`.
 
@@ -154,11 +153,10 @@ To serve on a different port, with the same secrets exported:
 docker run -d -p 9000:9000 -e UVICORN_PORT=9000 \
   -v qwed-data:/var/lib/qwed \
   -e QWED_CORS_ORIGINS="https://app.yourcompany.com" \
-  -e API_KEY_SECRET \
   -e QWED_JWT_SECRET_KEY \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
-  qwedai/qwed-verification:11.0.0
+  qwedai/qwed-verification:17.0.2
 ```
 
 ### Verify the published image
@@ -218,7 +216,7 @@ docker build --target server -t qwed-api .
 
 ## Kubernetes
 
-The repository ships manifests in `deploy/kubernetes/`. The Deployment pins `docker.io/qwedai/qwed-verification:11.0.0`. Tags from 8.0.0 contain the API server. The Secret template is `deploy/kubernetes/secret.yaml.example`. Copy it outside the checkout, make the copy readable only by you, and fill it in before you apply it. See [Kubernetes deployment](/advanced/deployment#kubernetes-deployment).
+The repository ships manifests in `deploy/kubernetes/`. The Deployment pins `docker.io/qwedai/qwed-verification:17.0.2`. Tags from 8.0.0 contain the API server. The Secret template is `deploy/kubernetes/secret.yaml.example`. Copy it outside the checkout, make the copy readable only by you, and fill it in before you apply it. See [Kubernetes deployment](/advanced/deployment#kubernetes-deployment).
 
 ```yaml
 apiVersion: apps/v1
@@ -238,7 +236,7 @@ spec:
     spec:
       containers:
       - name: qwed-core
-        image: docker.io/qwedai/qwed-verification:11.0.0
+        image: docker.io/qwedai/qwed-verification:17.0.2
         ports:
         - containerPort: 8000
         envFrom:
