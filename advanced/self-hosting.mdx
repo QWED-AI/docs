@@ -95,16 +95,7 @@ Postgres and Grafana receive only their own settings, not the API server's secre
 
 ### API configuration
 
-```python
-# config.py
-SETTINGS = {
-    "rate_limit_enabled": True,
-    "rate_limit_per_minute": 60,
-    "cache_ttl_seconds": 3600,
-    "max_query_length": 10000,
-    "allowed_engines": ["math", "logic", "code", "sql"],
-}
-```
+You configure the server with environment variables. See the [deployment guide](/advanced/deployment#environment-variables-reference) for the full list and [Rate limits](/api/rate-limits) for the request limits.
 
 ## Docker
 
@@ -352,10 +343,12 @@ curl http://localhost:8000/health
 ### Prometheus metrics
 
 ```text
-qwed_verification_total{engine="math", status="verified"}
-qwed_verification_latency_seconds
-qwed_cache_hit_rate
+qwed_verification_total{engine="unknown",status="VERIFIED",tenant_id="1"} 12.0
+qwed_verification_latency_seconds_count{engine="unknown"} 12.0
+qwed_active_tenants 1.0
 ```
+
+See [Server metrics](/integration/monitoring#server-metrics) for what the server records and what it doesn't.
 
 Scrape `GET /metrics/prometheus` (the Prometheus text exposition format — `/metrics` returns JSON). The endpoint requires a platform operator: create a dedicated scraper account, add its user ID to `QWED_METRICS_OPERATOR_USER_IDS` (fail-closed when unset — every caller is denied, including org owners/admins), mint the account an API key, and send it as a header on the scrape. See [All-tenant metrics authorization](/advanced/security-hardening#all-tenant-metrics-authorization).
 
