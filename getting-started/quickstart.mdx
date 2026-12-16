@@ -2,38 +2,47 @@
 sidebar_position: 2
 title: "QWED quick start for deterministic verification"
 sidebarTitle: "Quick start"
-description: "Get started with QWED in 5 minutes: install the SDK, configure an LLM provider, and run deterministic verification with math, logic, and code examples."
+description: "Short Python examples for a running QWED server: verify maths, logic, code and SQL, send a batch, and use the qwed command line."
 ---
 
-Learn QWED basics in 5 minutes.
+These examples need a running QWED server and an API key. To set them up, follow [Getting started](/integration/getting-started).
 
-## 1. Basic verification
+## 1. Connect
 
 ```python
+import os
+
 from qwed_sdk import QWEDClient
 
-client = QWEDClient(api_key="qwed_your_key")
-
-# Verify a math claim
-result = client.verify("What is 15% of 200?")
-print(result.verified)  # True
-print(result.status)    # "VERIFIED"
+client = QWEDClient(
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
+)
 ```
+
+Every method returns a result with these fields:
+
+- `is_verified`: `True` only when the server admits the answer. Act on this one.
+- `status`: `VERIFIED`, `UNVERIFIABLE` or `BLOCKED`. A claim proven false is `VERIFIED` too.
+- `result`: the server's full answer.
+
+The short examples below leave out error handling. In your application, catch `httpx.HTTPError` and treat it as not verified. See [Connection errors](/integration/troubleshooting#connection-errors).
 
 ## 2. Math verification
 
-Verify mathematical expressions exactly:
+State the claim with `=`:
 
 ```python
-# Check equations
 result = client.verify_math("x**2 + 2*x + 1 = (x+1)**2")
-print(result.verified)  # True (identity verified)
+print(result.is_verified)  # True: the identity holds
 
-# Catch errors
 result = client.verify_math("2 + 2 = 5")
-print(result.verified)  # False
-print(result.message)   # "Not equal: difference is 1"
+print(result.is_verified)              # False
+print(result.status)                   # VERIFIED: proven false
+print(result.result["agent_message"])  # Identity is false
 ```
+
+`client.verify("What is 15% of 200?")` takes a question in natural language. Your model translates it, and nothing checks the translation, so the server never admits that answer.
 
 ## 3. Logic verification
 
@@ -56,7 +65,7 @@ The `/verify/logic` API endpoint returns a [`DiagnosticResult`](/advanced/diagno
 
 ## 4. Code security
 
-Check code for vulnerabilities:
+Check code for unsafe operations:
 
 ```python
 dangerous_code = """
@@ -65,42 +74,42 @@ os.system('rm -rf /')
 """
 
 result = client.verify_code(dangerous_code, language="python")
-print(result.verified)  # False
-print(result.status)    # "BLOCKED"
-for vuln in result.vulnerabilities:
-    print(f"- {vuln.severity}: {vuln.message}")
+print(result.is_verified)  # False
+for issue in result.result.get("developer_fields", {}).get("issues", []):
+    print(f"- {issue['severity']}: {issue['description']}")
 ```
 
 ## 5. SQL validation
 
-Validate SQL queries:
+Check a query against your schema, in your database's dialect:
 
 ```python
-result = client.verify_sql(
-    query="SELECT * FROM users WHERE id = 1",
-    schema="CREATE TABLE users (id INT, name TEXT)"
-)
-print(result.verified)  # True
+schema = "CREATE TABLE users (id INT, name TEXT)"
 
-# Detect injection
-result = client.verify_sql("SELECT * FROM users; DROP TABLE users; --")
-print(result.status)  # "BLOCKED"
+result = client.verify_sql("SELECT * FROM users WHERE id = 1", schema, dialect="postgres")
+print(result.is_verified)  # True
+
+result = client.verify_sql("SELECT * FROM users; DROP TABLE users", schema, dialect="postgres")
+print(result.is_verified)  # False
 ```
 
 ## 6. Batch verification
 
-Verify multiple claims at once:
+Send up to 100 items in one request:
 
 ```python
-from qwed_sdk import VerificationType
-
-results = client.verify_batch([
-    {"query": "2+2=4", "type": VerificationType.MATH},
-    {"query": "3*3=9", "type": VerificationType.MATH},
-    {"query": "(AND (GT x 5))", "type": VerificationType.LOGIC},
+batch = client.verify_batch([
+    {"query": "2+2=4", "type": "math"},
+    {"query": "3*3=10", "type": "math"},
 ])
 
-print(f"Success rate: {results.summary.success_rate}%")
+for item in batch.items:
+    if item.status == "completed":
+        print(item.query, item.result["admission"])
+    else:
+        print(item.query, item.error)
+# 2+2=4 ADMIT
+# 3*3=10 BLOCKED
 ```
 
 ## 7. CLI usage
@@ -111,6 +120,8 @@ Run the onboarding wizard once to set up engines, configure your provider, and g
 # One-time setup — engines, provider, and API key bootstrap
 qwed init
 ```
+
+`qwed init` also starts a local server. Set `QWED_CORS_ORIGINS` first: see [Getting started](/integration/getting-started#step-2-set-up-and-start-the-server).
 
 After init, verify your setup and confirm all engines work:
 

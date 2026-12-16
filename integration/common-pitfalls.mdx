@@ -1,82 +1,81 @@
 ---
 sidebar_position: 2
 title: "Common pitfalls"
-description: "Avoid common QWED integration mistakes like calling LLM directly instead of through QWED. Includes correct and incorrect code examples for reference."
+description: "Avoid common QWED integration mistakes: acting on status instead of admission, sending prose to verify(), the wrong engine, and missing error handling."
 ---
 
-## ❌ Pitfall #1: calling the LLM directly
-
-### The mistake
+The examples use a connected client:
 
 ```python
-# ❌ WRONG!
-import openai
-from qwed import QWEDClient
+import os
 
-# User calls LLM themselves
-response = openai.ChatCompletion.create(
-    model="gpt-4",
-    messages=[{"role": "user", "content": "What is 2+2?"}]
+from qwed_sdk import QWEDClient
+
+client = QWEDClient(
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
 )
-
-# Then tries to verify
-qwed = QWEDClient(api_key="...")
-result = qwed.verify(response.content)  # TOO LATE!
 ```
 
-### Why it's wrong
-
-- 🚫 QWED can't control LLM prompting
-- 🚫 No DSL enforcement
-- 🚫 Vulnerable to prompt injection
-- 🚫 Can't guarantee structured output
-
-### The fix
-
-```python
-# ✅ CORRECT!
-from qwed import QWEDClient
-
-qwed = QWEDClient(api_key="...")
-
-# Just call QWED directly
-result = qwed.verify("What is 2+2?")
-print(result.verified)  # True
-```
-
-**Rule:** Let QWED handle the LLM internally.
-
----
-
-## ❌ Pitfall #2: trusting LLM output without verification
+## ❌ Pitfall #1: sending your model's prose to `verify()`
 
 ### The mistake
 
 ```python
-# ❌ DANGEROUS!
-llm_calculation = llm.generate("Calculate loan payment for $50k at 5%")
+# ❌ The answer is free text, and verify() has a model translate it again
+answer = ask_your_model("What is 15% of 200?")
+result = client.verify(answer)
 
-# Use directly without verification
-charge_customer(llm_calculation)  # LAWSUIT WAITING TO HAPPEN!
+if result.is_verified:  # Never True
+    use(answer)
 ```
 
 ### Why it's wrong
 
-- LLMs make mistakes (12% error rate in benchmarks)
-- Financial errors = legal liability
-- No audit trail
+`verify()` sends the text to the model provider of your server, which translates it into an expression. QWED verifies that expression, but nothing checks that it means what the text says. So the server never admits the answer, and `is_verified` is always `False`.
+
+### The fix
+
+Ask your model for a value in a fixed format, then state the claim yourself:
+
+```python
+# ✅ You state the claim, and the maths engine decides it
+value = ask_your_model("What is 15% of 200? Answer with the number only.")
+number = float(value)  # Raises ValueError when the answer is not a number
+
+result = client.verify_math(f"200 * 15 / 100 = {value.strip()}")
+if result.is_verified:
+    use(number)
+else:
+    ask_a_person(value)
+```
+
+---
+
+## ❌ Pitfall #2: acting on `status`
+
+### The mistake
+
+```python
+# ❌ VERIFIED also means "proven false"
+result = client.verify_math("2 + 2 = 5")
+if result.status == "VERIFIED":
+    accept()  # Runs for a false claim
+```
+
+### Why it's wrong
+
+`VERIFIED` means that QWED reached a proof. The proof can be that the claim is false, or that the code or query is unsafe.
 
 ### The fix
 
 ```python
-# ✅ SAFE!
-result = qwed.verify("Calculate loan payment for $50k at 5%")
-
-if result.verified:
-    charge_customer(result.value)
-    log_verification(result.evidence)  # Audit trail
+# ✅ True only when the server admits the answer
+result = client.verify_math("2 + 2 = 5")
+if result.is_verified:
+    accept()
 else:
-    alert_human_review(result.reason)
+    reject(result.status, result.result["agent_message"])
 ```
 
 ---
@@ -86,77 +85,64 @@ else:
 ### The mistake
 
 ```python
-# ❌ WRONG METHOD!
 code_to_verify = """
-def login(username, password):
-    query = f"SELECT * FROM users WHERE name='{username}'"
+import os
+os.system(user_command)
 """
 
-# Using general verify() instead of verify_code()
-result = qwed.verify(code_to_verify)  # Won't detect SQL injection!
+# ❌ verify() is for questions, not for code
+result = client.verify(code_to_verify)
 ```
-
-### Why it's wrong
-
-- Different engines for different domains
-- `verify()` won't analyze code security
-- Misses vulnerabilities
 
 ### The fix
 
 ```python
-# ✅ USE CORRECT METHOD!
-result = qwed.verify_code(code_to_verify, language="python")
+# ✅ Use the engine for what you have
+result = client.verify_code(code_to_verify, language="python")
 
-if result.blocked:
-    print(f"Security issue: {result.vulnerabilities}")
+if not result.is_verified:
+    print(result.status)
+    for issue in result.result.get("developer_fields", {}).get("issues", []):
+        print(issue["severity"], issue["description"])
 ```
+
+When the server can't be reached, `verify_code()` returns `UNVERIFIABLE` with no list of issues.
 
 **Available methods:**
 
-- `verify()` - General (auto-detects domain)
-- `verify_math()` - Mathematical expressions
-- `verify_logic()` - Logical statements
-- `verify_code()` - Code security
-- `verify_sql()` - SQL injection
-- `verify_fact()` - Fact checking
+| Method | Checks |
+| --- | --- |
+| `verify_math()` | A maths claim stated with `=` |
+| `verify_code()` | Whether code is safe to run |
+| `verify_sql()` | A query against a schema, in one dialect |
+| `verify_logic()` | Whether a claim follows from the conditions in a question. Uses your model, and is never admitted |
+| `verify_fact()` | A claim against a context you give |
+| `verify()` | A maths question in natural language. Uses your model, and is never admitted |
 
 ---
 
-## ❌ Pitfall #4: ignoring verification results
+## ❌ Pitfall #4: using a result without checking it
 
 ### The mistake
 
 ```python
-# ❌ IGNORING ERRORS!
-result = qwed.verify("Calculate 15% of 200")
-
-# Using result without checking verification status
-value = result.value  # Might be wrong!
-process_payment(value)
+# ❌ The result is never read
+client.verify_sql(generated_query, schema, dialect="postgres")
+database.execute(generated_query)
 ```
-
-### Why it's wrong
-
-- Verification might have failed
-- Using unverified data
-- No error handling
 
 ### The fix
 
 ```python
-# ✅ ALWAYS CHECK VERIFICATION STATUS!
-result = qwed.verify("Calculate 15% of 200")
-
-if result.verified:
-    # Safe to use
-    process_payment(result.value)
+# ✅ Run the query only when the server admits it
+result = client.verify_sql(generated_query, schema, dialect="postgres")
+if result.is_verified:
+    database.execute(generated_query)
 else:
-    # Handle failure
-    logger.error(f"Verification failed: {result.reason}")
-    notify_admin(result.trace)
-    use_fallback_method()
+    logger.warning("Query not admitted: %s", result.status)
 ```
+
+Pass the dialect your database speaks. The verdict holds for that dialect only.
 
 ---
 
@@ -165,16 +151,15 @@ else:
 ### The mistake
 
 ```python
-# ❌ NO ERROR HANDLING!
-result = qwed.verify("malformed input!!!@#$")
-# Might crash or return unexpected result
+# ❌ No error handling
+result = client.verify_math("")  # Raises httpx.HTTPStatusError: HTTP 400
 ```
 
 ### Why it's wrong
 
-- Network failures happen
+- The network or the server can fail
 - The server has rate limits
-- Invalid input exists
+- The server refuses some input with an HTTP error
 
 ### The fix
 
@@ -224,7 +209,8 @@ client = QWEDClient(api_key="qwed_1234567890abcdef")  # Committed to Git!
 ```python
 # ✅ ENVIRONMENT VARIABLE!
 import os
-from qwed import QWEDClient
+
+from qwed_sdk import QWEDClient
 
 api_key = os.getenv("QWED_API_KEY")
 if not api_key:
@@ -252,42 +238,30 @@ QWED_API_KEY = os.getenv("QWED_API_KEY")
 ### The mistake
 
 ```python
-# ❌ SLOW! (N individual API calls)
-results = []
-for query in queries:  # 100 queries
-    result = qwed.verify(query)  # 100 API calls!
-    results.append(result)
+# ❌ One request for each claim
+for expression in expressions:
+    results.append(client.verify_math(expression))
 ```
 
 ### Why it's wrong
 
-- Slow (sequential API calls)
-- Expensive (more API credits)
-- Poor user experience
+Each request counts toward the server's rate limits and waits for its own round trip.
 
 ### The fix
 
 ```python
-# ✅ FAST! (1 batch API call)
-from qwed import BatchItem
+# ✅ One request for up to 100 items
+batch = client.verify_batch([
+    {"query": expression, "type": "math"}
+    for expression in expressions
+])
 
-items = [
-    BatchItem(query=q, type="math") 
-    for q in queries
-]
-
-result = qwed.verify_batch(items)  # Single API call!
-
-for item_result in result.items:
-    if item_result.verified:
-        process(item_result.value)
+for item in batch.items:
+    if item.status == "completed" and item.result["admission"] == "ADMIT":
+        accept(item.query)
 ```
 
-**Performance comparison:**
-
-- Individual: 100 queries × 2s = 200s
-- Batch: 1 request × 5s = 5s
-- **40x faster!**
+Check `item.status` first: an item that failed has no result.
 
 ---
 
@@ -296,95 +270,49 @@ for item_result in result.items:
 ### The mistake
 
 ```python
-# ❌ TOO SHORT!
-client = QWEDClient(api_key="...", timeout=1)  # 1 second!
-
-result = client.verify("complex calculation")  # Likely to timeout
+# ❌ Too short for a request that waits for a model
+client = QWEDClient(api_key=api_key, timeout=1)
 ```
-
-### Why it's wrong
-
-- Complex queries need time
-- Causes unnecessary failures
-- Poor user experience
 
 ### The fix
 
-```python
-# ✅ REASONABLE TIMEOUT!
-client = QWEDClient(
-    api_key="...",
-    timeout=30  # 30 seconds (default)
-)
+The timeout is in seconds and applies to every request of the client. Give slow requests a client of their own:
 
-# Or per-request timeout
-result = client.verify(
-    "complex query",
-    timeout=60  # Override for this request
-)
+```python
+# ✅
+client = QWEDClient(api_key=api_key, timeout=30)
+batch_client = QWEDClient(api_key=api_key, timeout=120)
 ```
 
-**Recommended timeouts:**
-
-- Simple queries: 10-15s
-- Complex queries: 30-60s
-- Batch processing: 60-120s
+Treat a timeout as not verified.
 
 ---
 
-## ❌ Pitfall #9: not running the backend server
+## ❌ Pitfall #9: not running the server
 
 ### The mistake
 
 ```python
-# ❌ WRONG - SDK without backend!
-from qwed import QWEDClient
-
-# Trying to use SDK directly
-client = QWEDClient(api_key="qwed_123")
-result = client.verify("2+2=4")  # Connection refused!
+# ❌ Nothing listens on http://localhost:8000, the default address
+client = QWEDClient(api_key=api_key)
+client.verify_math("2+2=4")  # Raises httpx.ConnectError
 ```
 
 ### Why it's wrong
 
-- QWED requires a backend server
-- SDK is just a client that connects to backend
-- Backend needs YOUR LLM API keys
+The SDK is a client. You run the QWED server that verifies, and you create the API key on it. No key works on every server.
 
 ### The fix
 
-```bash
-# ✅ Terminal 1: Run backend first
-cd qwed-verification
-cp .env.example .env
-# Add your LLM API key to .env
-python -m qwed_api
-
-# ✅ Terminal 2: Then use SDK
-python your_app.py
-```
-
-**Correct SDK usage:**
+Set up the server and create a key first. See [Getting started](./getting-started). Then pass the server's address:
 
 ```python
-from qwed import QWEDClient
-
-# Connect to local backend
+# ✅
 client = QWEDClient(
-    api_key="qwed_local",
-    base_url="http://localhost:8000"  # Your running backend!
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
 )
-
-result = client.verify("2+2=4")
 ```
-
-**Architecture:**
-
-```text
-Your App → SDK → Backend Server (YOU run) → LLM (YOUR key) → Verifiers
-```
-
-**See:** [Getting started](./getting-started) for full backend setup
 
 ---
 
@@ -392,10 +320,10 @@ Your App → SDK → Backend Server (YOU run) → LLM (YOUR key) → Verifiers
 
 Before deploying to production, verify:
 
-- **Backend server is running** with your LLM API key configured
-- Not calling LLM directly (QWED handles it)
+- The QWED server runs, and your application can reach it
+- You state claims with `verify_math()`, not as prose to `verify()`
 - Using correct verification methods for each domain
-- Checking `result.verified` before using output
+- Checking `result.is_verified` before using output
 - Proper error handling (try/except blocks)
 - API key in environment variable (not hardcoded)
 - Using batch processing for multiple queries
