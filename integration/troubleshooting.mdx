@@ -116,7 +116,8 @@ result.verified == False  # But should be True
            except httpx.HTTPStatusError as error:
                if error.response.status_code != 429 or attempt == attempts - 1:
                    raise
-               time.sleep(max(1, int(error.response.headers.get("Retry-After", "60"))))
+               # The server rounds Retry-After down, so wait one second more.
+               time.sleep(int(error.response.headers.get("Retry-After", "60")) + 1)
    ```
 2. **Raise the limit on your server.** You run the QWED server, so you set its limits. Set these environment variables and restart it:
 
