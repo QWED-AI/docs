@@ -103,7 +103,7 @@ export QWED_RATE_LIMIT_GLOBAL=500
 The in-memory rate limiter is now thread-safe. All check-and-record operations are protected by a lock, which prevents race conditions when multiple threads handle concurrent requests in a single process. This eliminates a class of bypass where two requests arriving simultaneously could both pass the limit check before either was recorded.
 
 #### Redis backing (recommended)
-The default in-memory limiter does not scale across multiple worker processes or replicas. For high-availability deployments, use a Redis-backed rate limiter to ensure consistent enforcement across your cluster.
+Redis shares one limit across worker processes and replicas: 60 natural-language and logic requests per minute for each organization. Each process counts the limits in the table above on its own, with or without Redis, so more processes admit more requests.
 
 <Note>
 The Redis-backed rate limiter uses a **fail-closed** policy. If Redis becomes unreachable at runtime, requests are denied rather than allowed through. This prevents a Redis outage from silently disabling rate limiting. An in-memory fallback is only used when Redis is unavailable at initialization time.

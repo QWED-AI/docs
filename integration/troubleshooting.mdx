@@ -126,7 +126,9 @@ result.verified == False  # But should be True
    | `QWED_RATE_LIMIT_PER_KEY` | `100` | Requests per minute for each API key |
    | `QWED_RATE_LIMIT_GLOBAL` | `1000` | Requests per minute for all keys together |
 
-   Each server process keeps its own count for these two limits.
+   Each server process keeps its own count for these two limits, with or without Redis.
+
+   Natural-language and logic requests also have a fixed limit of 60 per minute for each organization. Over it, the result is `BLOCKED`, not a 429. Server processes share this count when they use Redis.
 
 ---
 
