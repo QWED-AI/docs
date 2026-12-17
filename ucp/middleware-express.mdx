@@ -145,6 +145,19 @@ When verification fails:
 
 ---
 
+## Exact money checks
+
+From qwed-ucp 0.6.0, the Express Money and Line Items guards apply the same rules as the Python guards, in exact decimal arithmetic with no floats and no 0.01 tolerance. They work out each amount again from its basis (see [What each amount is checked against](/ucp/guards#what-each-amount-is-checked-against)). The middleware also refuses:
+
+- An unknown currency code
+- An amount with more decimal places than the currency allows, such as `1.005` USD
+- A negative amount
+- A line item with no price. Up to 0.5.0, the Line Items guard read a missing price as 0
+
+Every guard result, and the result of `verifyCheckoutLocally()`, carries a `status` of `VERIFIED`, `FAILED` or `UNVERIFIABLE`. The most severe status of any guard becomes the result's `status`. The middleware answers both `FAILED` and `UNVERIFIABLE` with the 422 `VERIFICATION_FAILED` response.
+
+---
+
 ## Fail-open mode
 
 `blockOnFailure: false` lets a checkout that fails verification reach your handler. You must also pass `acknowledgeFailOpen: true`, or `createQWEDUCPMiddleware` throws an `Error` when you call it:

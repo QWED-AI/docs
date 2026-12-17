@@ -83,11 +83,22 @@ if not result.verified:
 ```python
 from decimal import Decimal, ROUND_HALF_UP
 
+cent = Decimal("0.01")
 subtotal = Decimal("100.00")
-discount = subtotal * Decimal("0.10")  # 10%
-tax = (subtotal - discount) * Decimal("0.0825")
-total = (subtotal - discount + tax).quantize(Decimal("0.01"), ROUND_HALF_UP)
+discount = (subtotal * Decimal("0.10")).quantize(cent, ROUND_HALF_UP)            # 10.00
+tax = ((subtotal - discount) * Decimal("0.0825")).quantize(cent, ROUND_HALF_UP)  # 7.43
+total = subtotal - discount + tax                                                # 97.43
 ```
+
+Round each component to the currency's minor units before you add them up: the Money guard compares every amount, and the total, exactly. Send the basis with the checkout too (`"discount_rate": 0.10`, `"tax_rate": 0.0825`, `"tax_basis": "subtotal_after_discount"`).
+
+---
+
+### "Monetary components require explicit semantic proof before verification"
+
+**Cause:** From qwed-ucp 0.6.0, the Money guard returns `UNVERIFIABLE` when a non-zero discount, fulfillment, tax or fee amount has no basis it can check, when a rate is not a fraction from 0 to 1, or when tax sits next to a discount, fulfillment or fee without `tax_basis`. A field such as `discount_code` or `fee_type` is not a basis.
+
+**Fix:** Send the basis for each component, as [What each amount is checked against](/ucp/guards#what-each-amount-is-checked-against) lists: `tax_rate` or `tax_lines` (with `tax_basis` when needed), `discount_rate` or `discounts.applied`, `fees`, `shipping`, and a price on every line item.
 
 ---
 

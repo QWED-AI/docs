@@ -14,21 +14,28 @@ QWED-UCP includes **10 verification guards** that validate different aspects of 
 **Verifies the total formula is mathematically correct.**
 
 ```
-Total = Subtotal - Discount + Tax + Shipping + Fee
+Total = Subtotal - Discount + Fulfillment + Tax + Fee
 ```
 
 ### Usage
 
 ```python
-driver = MoneyGuard()
-result = driver.verify_cart_totals(
-    line_items=[{"price": 35.00, "quantity": 2}, {"price": 15.00, "quantity": 1}],
-    taxes=8.25,
-    discounts=10.00,
-    claimed_total=98.25
-)
-# Returns: {"verified": True}
+from qwed_ucp.guards import MoneyGuard
+
+guard = MoneyGuard()
+result = guard.verify({
+    "currency": "USD",
+    "tax_rate": 0.0825,  # basis for the tax: 8.25% of the subtotal
+    "totals": [
+        {"type": "subtotal", "amount": 100.00},
+        {"type": "tax", "amount": 8.25},
+        {"type": "total", "amount": 108.25}
+    ]
+})
+print(result.verified)  # True
 ```
+
+With `"tax": 8.00` the same checkout is `FAILED`, because 8.25% of 100.00 is 8.25. Without `tax_rate` it is `UNVERIFIABLE`.
 
 ### Currency precision
 
@@ -40,6 +47,36 @@ Every money guard checks amounts in the checkout currency's ISO 4217 minor units
 - **Amounts written as text must be plain decimal.** Strings such as `"1_000"`, `" 10"`, digits from other scripts, `NaN` and `Infinity` are refused.
 
 `MoneyGuard().verify_tax_rate(subtotal, tax_amount, expected_rate, currency="KWD")` rounds the expected tax to that currency's minor units, and to 2 decimal places when you omit `currency`.
+
+The Money guard also refuses a `totals` entry with no amount, a negative amount, and a total type given twice (compared without case).
+
+### What each amount is checked against
+
+From qwed-ucp 0.6.0, the Money guard works out every discount, fulfillment, tax and fee amount again from its basis in the checkout. A component that disagrees with its basis is `FAILED`. A non-zero component with no basis the guard can check is `UNVERIFIABLE`. A basis you give is checked even when its component is zero or missing, so a rate cannot be paired with an under-claimed amount.
+
+| Component | Basis | Checked as |
+|-----------|-------|------------|
+| `tax` | `tax_rate` | tax = rate × tax base, rounded half up to the currency's minor units |
+| `tax` | `tax_lines` or `tax_breakdown`: a list of `{"rate", "amount"}` | Each amount = its rate × tax base, and the amounts add up to the tax |
+| Tax base | `tax_basis`: `"subtotal"`, `"subtotal_after_discount"` or `"subtotal_after_discount_plus_fulfillment"` | Names the amount tax is charged on. Only these exact spellings are accepted. Without `tax_basis`, the base is the subtotal, and only when discount, fulfillment and fee are all zero |
+| `discount` | `discount_rate` | discount = rate × subtotal, rounded half up |
+| `discount` | `discounts.applied`: a list of `{"amount"}` | The amounts add up to the discount |
+| `fee` | `fees`: a list of `{"amount"}`, or one `{"amount"}` | The amounts add up to the fee |
+| `fulfillment` | `shipping`: a list of `{"amount"}`, or one `{"amount"}` | The amounts add up to the fulfillment amount |
+
+- Every basis you give is checked. For example, a checkout with both `tax_rate` and `tax_lines` must agree with both.
+- Rates are fractions from 0 to 1: `0.0825` is 8.25%. A rate outside that range, one that is not a number (such as `10`, `"8.25%"` or `"yes"`), or one with more than 64 digits or an exponent beyond ±64, is `UNVERIFIABLE`.
+- A discount can never exceed the subtotal.
+- Fields that describe a component without an amount, such as `discount_code`, `fee_type`, `fulfillment_method`, `shipping_address`, `delivery` and `tax_details`, prove nothing on their own.
+
+<Warning>
+**Upgrading from 0.5.0** ([GHSA-g77m-w2x6-53mh](https://github.com/QWED-AI/qwed-ucp/security/advisories/GHSA-g77m-w2x6-53mh)). Before: from v0.3.0 to v0.5.0, a non-zero tax, discount, fee or fulfillment amount verified when any of its basis fields was present and truthy, even `"tax_rate": "yes"`. The fields were `tax_rate`, `tax_basis`, `tax_breakdown`, `tax_lines` and `tax_details` for tax; `discount_code`, `discounts`, `discount_breakdown`, `discount_details` and `discount_rate` for a discount; `fee_type`, `fee_breakdown`, `fee_details` and `fees` for a fee; and `fulfillment_method`, `shipping`, `shipping_address`, `fulfillment_details` and `delivery` for fulfillment. After: the amount must follow from its basis.
+
+1. Send `tax_rate` as a fraction. For tax split by rate, send `tax_lines` or `tax_breakdown`. Lines rounded one by one need not equal the total rate rounded once.
+2. Send `tax_basis` when the checkout also has a discount, fulfillment or fee.
+3. Send `discount_rate` or `discounts.applied` for a discount, `fees` for a fee and `shipping` for fulfillment. `discount_code` or `fee_type` alone is no longer enough.
+4. Give every line item a price.
+</Warning>
 
 ---
 
@@ -126,6 +163,10 @@ result = guard.verify({
 - Sum of line items = subtotal. The subtotal must fit the minor units and equal the sum of the rounded line totals exactly.
 - Quantities must be positive integers
 - Prices must be non-negative
+- The `subtotal` type is read without case (`SUBTOTAL` counts), and a subtotal given twice fails
+- A line with no price makes the result `UNVERIFIABLE`, because the subtotal cannot be checked
+
+From qwed-ucp 0.6.0, `UCPVerifier.verify_checkout()` runs the Line Items guard as its fourth core guard, so `AttestationGuard.sign_checkout()` signs only a checkout whose subtotal matches its line items.
 
 ---
 
@@ -382,7 +423,7 @@ The `currency` argument of `FeeGuard`, `TipGuard`, `DiscountGuard` and `RefundGu
 
 Every attestation is bound to a **single verification event**. You must pass a unique `transaction_attempt_id` and a one-time `request_nonce` when signing — the same values must be supplied at verify time. This prevents an attestation from one checkout being replayed against another.
 
-`sign_checkout` verifies the checkout itself and signs only a checkout that verifies. It runs `UCPVerifier` by default, or the verifier you pass as `AttestationGuard(verifier=...)`, on one JSON snapshot of the checkout. The guard trusts that verifier completely: a verifier that verifies everything gets everything signed. The signed snapshot is the one it verified and hashed.
+`sign_checkout` verifies the checkout itself and signs only a checkout that verifies. It runs `UCPVerifier` by default (the Money, State, Structure and Line Items guards from qwed-ucp 0.6.0), or the verifier you pass as `AttestationGuard(verifier=...)`, on one JSON snapshot of the checkout. The guard trusts that verifier completely: a verifier that verifies everything gets everything signed. The signed snapshot is the one it verified and hashed.
 
 ```python
 import uuid
@@ -662,7 +703,7 @@ else:
 
 ## Running all guards
 
-Use `UCPVerifier` to run all guards at once:
+Use `UCPVerifier` to run the core guards at once. From qwed-ucp 0.6.0, `verify_checkout()` runs four: Money, State, Structure (schema) and Line Items. Up to 0.5.0 it ran the first three. The standalone guards (Discount, Currency, Refund, Tip, Fee and Attestation) do not run:
 
 ```python
 from qwed_ucp import UCPVerifier, TrustStatus
