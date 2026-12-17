@@ -497,13 +497,17 @@ These integrations verify through the QWED API with `QWEDClient`. They don't tak
 ### LangChain
 
 ```python
-from qwed_sdk.langchain import QWEDVerificationCallback
+from langchain.agents import create_agent
+from qwed_sdk.langchain import QWEDMathTool, QWEDVerificationCallback
 
-agent = initialize_agent(
-    tools=[...],
-    callbacks=[QWEDVerificationCallback(api_key="qwed_...")]
+agent = create_agent("openai:gpt-4o-mini", tools=[QWEDMathTool()])
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is 15% of 200?"}]},
+    config={"callbacks": [QWEDVerificationCallback(api_key="qwed_...")]},
 )
 ```
+
+See [LangChain integration](/integrations/langchain) for the tools, the callback and `QWEDVerifiedChain`.
 
 ### CrewAI
 
