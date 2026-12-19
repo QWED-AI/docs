@@ -95,7 +95,7 @@ AI Agent → UCP Checkout → QWED-UCP Guard → Payment Gateway
 | **Schema Guard** | UCP JSON schema compliance | "Missing required field: currency" |
 | **Line Items Guard** | `price × quantity = line_total` | "Line item mismatch: 2 × $35 ≠ $65" |
 | **Discount Guard** | Percentage and fixed discount math | "10% of $100 should be $10, not $15" |
-| **Currency Guard** | ISO 4217 codes, JPY no-decimals | "JPY cannot have decimal amounts" |
+| **Currency Guard** | ISO 4217 codes and minor units (JPY 0, USD 2, KWD 3) | "JPY doesn't use decimal places, but got 1000.5" |
 | **Refund Guard** | Full/partial refund amounts, tax reversals | "Refund $150 exceeds original total $100" |
 | **Tip Guard** | Pre/post-tax tip calculations, bounds | "Tip exceeds 100% of base amount" |
 | **Fee Guard** | Service fees, delivery fees, platform fees | "Platform fee 50% exceeds 30% maximum" |
@@ -189,7 +189,7 @@ app.post('/checkout', (req, res) => {
 
 ## GitHub Action (CI/CD)
 
-Use QWED-UCP as a GitHub Action to audit transaction logs in your CI/CD pipeline.
+Use QWED-UCP as a GitHub Action to verify UCP checkouts stored in your repository on every push.
 
 ### Installation
 
@@ -201,49 +201,90 @@ name: Commerce Audit
 on:
   push:
     paths:
-      - 'logs/transactions/**'
+      - 'tests/checkouts.json'
 
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Audit Commerce Transactions
-        uses: QWED-AI/qwed-ucp@v0.3.0
+
+      - name: Verify UCP checkouts
+        uses: QWED-AI/qwed-ucp@v0.6.1
         with:
-          log_path: logs/transactions/
-          strict_mode: true
+          transaction-file: tests/checkouts.json
 ```
 
 ### Parameters
 
-| Input | Description | Default |
-|-------|-------------|---------|
-| `log_path` | Path to transaction JSON logs | `./logs/` |
-| `strict_mode` | Fail on any violation | `true` |
-| `tolerance` | Rounding tolerance (cents) | `0.01` |
+| Input | Description | Required | Default |
+|-------|-------------|----------|---------|
+| `transaction-file` | Path inside the repository to a JSON file of checkouts | Yes | None |
+| `amount-format` | Releases after v0.6.1: `minor` or `decimal` | No | `minor` |
+| `spec-version` | Releases after v0.6.1: the UCP version read in the minor format, `2026-08-25` or `2026-04-08` | No | `2026-08-25` |
+| `rounding-mode` | Releases after v0.6.1: `half_up`, `half_even`, `down` or `up` | No | `half_up` |
 
-### What gets audited
+The `v0.6.1` pin takes only `transaction-file`. In releases after v0.6.1, an unknown value, or a value that holds only whitespace, fails the step with exit code 1, and the job summary prints the reading context. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
-The Action scans all `.json` files in the specified path and verifies:
-- ✅ Line item math: `price × quantity = total`
-- ✅ Discount calculations
-- ✅ Tax amounts
-- ✅ Currency format (ISO 4217)
-- ✅ No "Penny Slicing" (rounding theft)
+### Transaction file
+
+The file holds one UCP checkout object, or a list of them. This sample writes amounts in decimal major units, which `v0.6.1` reads. Releases after v0.6.1 read minor units by default, so the same checkout is written with `10000`, `825` and `10825` and with the price in `item.price`. In releases after v0.7.0, it must also declare `"ucp": {"version": "2026-08-25"}`:
+
+```json
+[
+  {
+    "id": "order-1001",
+    "currency": "USD",
+    "status": "ready_for_complete",
+    "tax_rate": 0.0825,
+    "line_items": [{"id": "bouquet_roses", "quantity": 1, "price": 100.00}],
+    "totals": [
+      {"type": "subtotal", "amount": 100.00},
+      {"type": "tax", "amount": 8.25},
+      {"type": "total", "amount": 108.25}
+    ]
+  }
+]
+```
+
+`id` is optional and only labels the checkout in the output. Without it, the action labels the checkout `TXN_<index>`. When you give `id`, it must be a string or a number: `null` or an object stops the run with exit code 1.
+
+### What gets verified
+
+The action runs `UCPVerifier.verify_checkout()` on each checkout. At `v0.6.1`, that runs the Money, State, Structure (schema) and Line Items guards. Up to v0.5.0 it ran the first three. The standalone guards, such as the Discount, Refund, Tip and Fee guards, do not run.
+
+### Exit codes
+
+The step passes with exit code 0 when every checkout verifies.
+
+The step fails with exit code 1 when:
+
+- Any checkout fails verification. An empty object (`{}`), or an object that is not a checkout such as `{"transactions": []}`, fails verification
+- The `transaction-file` argument is missing
+- The path resolves outside `$GITHUB_WORKSPACE`
+- The file is missing or is a directory
+- The file is not valid JSON. An empty file, or one that starts with a byte order mark, counts as invalid JSON
+- The file, or an entry in its list, is not a JSON object (for example `null`, `0`, `""`, `false` or `[[]]`)
+
+<Warning>
+An empty list (`[]`) gives a different result depending on the release. From v0.6.1, including the `v0.6.1` pin above, an empty list fails the step with exit code 1. The action prints `No transactions to verify: the file holds an empty list.` and writes `No transactions verified` to the job summary. From v0.2.0 to v0.6.0, the step exits 0 for an empty list although it checked nothing, so if you pin one of those releases, make sure the file holds your checkouts.
+</Warning>
+
+The action writes each failed checkout, with its reason, to the job summary.
 
 ### Example output
 
-```
-🛡️ QWED-UCP Audit: 3 vulnerabilities blocked
+```text
+🚀 Starting UCP Audit on: /github/workspace/tests/checkouts.json
+ID                   | Status     | Error
+------------------------------------------------------------
+order-1001           | ✅ PASS     | -
+order-1002           | 🛑 FAIL     | Total mismatch: expected 108.25, got 108.26 (diff: 0.01)
 
-1. ❌ Penny Slicing: tx_001.json - Tax $7.99 should be $8.00
-2. ❌ Zombie Return: tx_045.json - Return without original order
-3. ❌ Phantom Discount: tx_089.json - 15% discount on non-sale item
-
-Action: BLOCKED (Exit Code 1)
+❌ Audit Failed: Blocked 1 illegal transactions.
 ```
+
+When every checkout verifies, the last line reads `✅ Audit Passed: All transactions look clean.`
 
 ---
 
