@@ -150,36 +150,46 @@ From qwed-ucp 0.6.0, the Money guard works out every discount, fulfillment, tax 
 
 **Verifies valid checkout state machine transitions.**
 
-### Valid states
+### Valid transitions
 
-```
-incomplete → ready_for_complete → completed
-                              ↓
-                            failed
-                              ↓
-                           cancelled
-```
+In the minor format (the default in releases after v0.6.1), `verify_transition` follows the UCP checkout lifecycle. A status may also stay as it is, and `completed` and `canceled` are terminal:
+
+| From | Valid next statuses |
+|------|---------------------|
+| `incomplete` | `requires_escalation`, `ready_for_complete`, `canceled` |
+| `requires_escalation` | `incomplete`, `completed`, `canceled` |
+| `ready_for_complete` | `incomplete`, `requires_escalation`, `complete_in_progress`, `completed`, `canceled` |
+| `complete_in_progress` | `requires_escalation`, `completed`, `canceled` |
+| `completed` | None |
+| `canceled` | None |
+
+In the decimal format, and in v0.6.1, the transitions are `incomplete` to `ready_for_complete`, `ready_for_complete` to `completed` or `failed`, `failed` back to `ready_for_complete`, and any non-terminal status to `cancelled`.
 
 ### Usage
 
 ```python
-from qwed_ucp.guards.state_guard import StateGuard
+from qwed_ucp.guards import StateGuard
 
 guard = StateGuard()
-# Check if we can SHIP given the current state is PAID
-result = guard.verify_transition(
-    current_state="paid",
-    action="ship"
-)
-# Returns: {"verified": True}
+result = guard.verify_transition(from_status="ready_for_complete", to_status="completed")
+print(result.verified)  # True
+
+result = guard.verify_transition(from_status="completed", to_status="incomplete")
+print(result.verified)  # False
+print(result.error)     # Invalid transition: 'completed' -> 'incomplete'. Valid: []
 ```
+
+`verify_transition` returns a `StateGuardResult` with `verified`, `error` and `details`.
 
 ### Rules
 
-- `incomplete`: Can be empty
-- `ready_for_complete`: Must have line items
-- `completed`: Must have order object
-- Cannot transition backwards
+In the minor format, `StateGuard().verify(checkout)` checks:
+
+- The status is one of the six UCP statuses, compared exactly. A missing status, `cancelled` or `failed` fails
+- `completed`: must have an `order`
+- `requires_escalation`: must have a non-empty `continue_url`
+- `complete_in_progress`: must have no `order` key at all
+- `ready_for_complete`, `complete_in_progress` and `completed`: must have line items
 
 ---
 
