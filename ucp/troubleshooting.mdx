@@ -110,10 +110,11 @@ Round each component to the currency's minor units before you add them up: the M
 - A positive `discount` or `items_discount`: `FAILED`, because discounts are negative in UCP
 - Status `cancelled`, `failed` or no status: `FAILED`. UCP writes `canceled`
 - A line item with its price only in a top-level `price`: `UNVERIFIABLE`. UCP puts it in `item.price`
-- A `ucp.version` other than the configured `spec_version`: `UNVERIFIABLE`. A malformed `ucp.version` is `FAILED`
+- A `ucp.version` other than the configured `spec_version`: `UNVERIFIABLE`. A malformed `ucp.version` is `FAILED`. In releases after v0.7.0, a checkout that declares no `ucp.version` is `UNVERIFIABLE` too
+- In releases after v0.7.0, a checkout with no `line_items`: `FAILED` with `line_items is required: the subtotal has no basis`
 - Any `ucp.version` in the decimal format: `UNVERIFIABLE`
 
-**Fix:** Convert amounts to minor units (`108.25` USD is `10825`) and write discounts as negative amounts. Set `spec_version="2026-04-08"` for checkouts tagged 2026-04-08. To keep the v0.6.1 reading for now, pass `amount_format="decimal"`. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
+**Fix:** Convert amounts to minor units (`108.25` USD is `10825`) and write discounts as negative amounts. Set `spec_version="2026-04-08"` for checkouts tagged 2026-04-08. In releases after v0.7.0, declare `"ucp": {"version": "2026-08-25"}` (or your configured `spec_version`) on every checkout and always send `line_items`. To keep the v0.6.1 reading for now, pass `amount_format="decimal"`. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ---
 

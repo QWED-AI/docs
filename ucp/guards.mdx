@@ -45,9 +45,9 @@ In the minor format (the default), the guards apply these rules:
 - **Types.** A checkout has exactly one `subtotal` and one `total`. Other types may repeat, and their amounts are added up. Types are compared exactly, so `"Discount"` or `"discount "` is a business-defined type. A business-defined type (such as `service_charge`) needs `display_text`, and is `UNVERIFIABLE` because the guards have no basis to check it against.
 - **Sums.** An entry's `lines` must add up to its amount, and every entry other than `total`, with its sign, must add up to `total`.
 - **Bases.** Each discount and charge is still checked against a basis you supply, as described in [What each amount is checked against](#what-each-amount-is-checked-against). In the minor format, `discounts.applied` is split between `discount` and `items_discount` by the member each allocation path selects, and the line items' own `items_discount` must agree with the checkout's.
-- **Line items.** A line is `item.price × quantity × 10^-scale`, where `scale` is `item.quantity_unit.scale` (from UCP 2026-08-25), rounded once. A 2026-04-08 checkout with a `quantity_unit` is `UNVERIFIABLE`. In a line's own `totals`, only `subtotal`, `items_discount` and `total` are checked, and any other entry is `UNVERIFIABLE`. A line with only a top-level `price`, the shape v0.6.1 reads, is `UNVERIFIABLE`.
+- **Line items.** A line is `item.price × quantity × 10^-scale`, where `scale` is `item.quantity_unit.scale` (from UCP 2026-08-25), rounded once. A 2026-04-08 checkout with a `quantity_unit` is `UNVERIFIABLE`. In a line's own `totals`, only `subtotal`, `items_discount` and `total` are checked, and any other entry is `UNVERIFIABLE`. A line with only a top-level `price`, the shape v0.6.1 reads, is `UNVERIFIABLE`. In releases after v0.7.0, a checkout with no `line_items` (or `"line_items": null`) is `FAILED` with `line_items is required: the subtotal has no basis`; v0.7.0 returned `VERIFIED` for it. An empty list still adds up to 0.
 - **Status.** The status must be one of the six UCP statuses, compared exactly: `incomplete`, `requires_escalation`, `ready_for_complete`, `complete_in_progress`, `completed` and `canceled`. `completed` needs an `order`, `requires_escalation` needs a `continue_url`, and `complete_in_progress` must have no `order` key at all. A missing status, `cancelled` or `failed` is `FAILED`. `StateGuard.verify_transition` uses the UCP checkout lifecycle.
-- **Version.** A checkout's `ucp.version` must be the configured `spec_version`. A checkout with no `ucp.version` is read as the configured one, and `null` counts as absent for `ucp` and `ucp.version`. Another supported version, or an unknown one, is `UNVERIFIABLE`. A malformed one (such as `2026-1-23`, a number, or a `ucp` that is not an object) is `FAILED`. UCP 2026-01-11 and 2026-01-23, which wrote discounts as positive amounts, are not supported.
+- **Version.** A checkout's `ucp.version` must be the configured `spec_version`. Another supported version, or an unknown one, is `UNVERIFIABLE`. A malformed one (such as `2026-1-23`, a number, or a `ucp` that is not an object) is `FAILED`. In releases after v0.7.0, a checkout that declares no version (no `ucp`, `"ucp": null`, `"ucp": {}`, or no or `null` `ucp.version`) is `UNVERIFIABLE` too, with `payload declares no ucp.version; this verifier reads UCP <spec_version>`. In v0.7.0, such a checkout was read as the configured version. UCP 2026-01-11 and 2026-01-23, which wrote discounts as positive amounts, are not supported.
 
 ### Decimal format
 
@@ -66,9 +66,10 @@ The standalone Currency, Discount, Fee, Refund and Tip guards take no `rounding_
 
 1. Convert amounts to minor units (`108.25` USD becomes `10825`, `1.235` KWD becomes `1235`), write discounts as negative amounts, and give each line item its price in `item.price`.
 2. For checkouts tagged `ucp.version` 2026-04-08, set `spec_version="2026-04-08"`, or they are `UNVERIFIABLE`.
-3. Use the UCP statuses: `canceled`, not `cancelled`. `failed` is no longer a status, and a checkout must have one.
-4. To keep the old reading for now, pass `amount_format="decimal"`. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
-5. Upgrade the services that check attestation tokens together with the ones that issue them. See [Attestation guard](#10-attestation-guard).
+3. In releases after v0.7.0, declare the version on every minor-format checkout, such as `"ucp": {"version": "2026-08-25"}` (the configured `spec_version`), and always send `line_items`. A checkout without them is `UNVERIFIABLE` or `FAILED`.
+4. Use the UCP statuses: `canceled`, not `cancelled`. `failed` is no longer a status, and a checkout must have one.
+5. To keep the old reading for now, pass `amount_format="decimal"`. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
+6. Upgrade the services that check attestation tokens together with the ones that issue them. See [Attestation guard](#10-attestation-guard).
 </Warning>
 
 ---
