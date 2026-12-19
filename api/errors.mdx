@@ -43,7 +43,7 @@ The body has no error code. Decide on the HTTP status, and show `detail` to a pe
 | `404` | The route or the record doesn't exist | `Job not found`, `Agent not found` | Check the address or the ID |
 | `405` | The route doesn't take this HTTP method | `Method Not Allowed` | Check the method |
 | `408` | The body didn't arrive in time | `Request body not received in time.` | Send it again |
-| `409` | The audit trail can't be checkpointed | `audit_trail_does_not_verify`, `no_chained_entries` | See [Compliance and audit](/advanced/compliance#checkpoints-of-the-audit-trail) |
+| `409` | The audit trail can't be checkpointed, or another request re-issued the same agent token first | `audit_trail_does_not_verify`, `no_chained_entries`, `The token was re-issued by another request. Try again if you need a new one.` | For a checkpoint, see [Compliance and audit](/advanced/compliance#checkpoints-of-the-audit-trail). For a re-issue, send it again if you still need a new token |
 | `413` | The body is too large | `Request body exceeds the 1000000 byte limit for this endpoint.` | Send less. See [Request limits](/api/endpoints#request-limits) |
 | `422` | A field or header is missing or has the wrong type, or the body is not JSON | A list, as above. On the `/verify/*` routes, a request without an `X-API-Key` header gets `422`, not `401`. Routes that take an API key or a bearer token answer `401` when both are missing | Correct the fields that it names |
 | `429` | You passed a rate limit | `API key rate limit exceeded. Try again in 42 seconds.` | Wait for `Retry-After`. See [Rate limits](/api/rate-limits) |
