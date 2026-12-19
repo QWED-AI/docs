@@ -54,7 +54,7 @@ In the minor format (the default), the guards apply these rules:
 `amount_format="decimal"` reads amounts as v0.6.1 does: decimal major units, every amount positive, with the rules in the guard sections below. Three things differ. The rounding mode is configurable, and a checkout that declares any `ucp.version` is `UNVERIFIABLE`, because a UCP checkout's amounts are minor units. The Python guards also read amounts and quantities within the bounds the Express middleware uses:
 
 - An amount given as text longer than 64 characters, or written with an exponent beyond ±64, is `FAILED` as an invalid amount ("not plain decimal text"). v0.6.1 read amount text of any length.
-- An integer amount of 10^65 or more in magnitude, such as `10**65` or a 65-digit `999…9`, is `FAILED`. `10**64` is still read. v0.6.1 read integer amounts of any size.
+- An integer amount whose nearest float is ±1e65 or beyond is `FAILED`, because Express reads a JSON integer as a float. `10**65 - 1` rounds to `1e+65` and is refused too, while `10**64` is still read. v0.6.1 read integer amounts of any size.
 - A line item quantity above 9007199254740991 (2^53 − 1) is `FAILED` with `quantity must be positive integer`, as in the minor format. `LineItemsGuard.verify_item` refuses an `int`, `float` or `Decimal` quantity above it with `quantity <n> is larger than 9007199254740991`. v0.6.1 read these quantities.
 
 A `Decimal` amount passed from Python is not held to the length and exponent bounds. The qwed-ucp README says the decimal format is to be deprecated in 0.8.0 and removed in 1.0.0.
