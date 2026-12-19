@@ -114,19 +114,22 @@ Requests to non-protected paths and methods still pass through untouched — thi
 
 ## Error response
 
-When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`):
+When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`). When a core guard fails, `message` is `Core verification failed`, and each guard's own error is in `details.guards`. This response is for the [complete example](#complete-example) checkout sent with a tax of 800 and a total of 10800:
 
 ```json
 {
   "error": "QWED-UCP Verification Failed",
-  "message": "Total mismatch: expected 98.25, got 100.00",
+  "message": "Core verification failed",
   "code": "VERIFICATION_FAILED",
+  "context": {"amount_format": "minor", "spec_version": "2026-08-25", "rounding_mode": "half_up", "qwed_ucp_version": "0.7.1"},
   "details": {
-    "guards_passed": 4,
+    "guards_passed": 3,
     "guards_failed": 1,
     "guards": [
-      {"guard": "Currency Guard", "verified": true, "error": null},
-      {"guard": "Money Guard", "verified": false, "error": "Total mismatch..."}
+      {"guard": "Money Guard", "verified": false, "error": "tax at rate 0.0825 of 10000 is 825, not 800"},
+      {"guard": "State Guard", "verified": true, "error": null},
+      {"guard": "Structure Guard", "verified": true, "error": null},
+      {"guard": "Line Items Guard", "verified": true, "error": null}
     ]
   }
 }
@@ -179,54 +182,108 @@ async def create_checkout(
 
 ## Complete example
 
-```python
-"""UCP Merchant Server with QWED-UCP Verification"""
+This server follows the qwed-ucp example `examples/fastapi_server.py` in releases after v0.7.1. The agent sends the whole UCP checkout, totals included, and the middleware verifies it before the handler runs. Amounts are integer minor units, so `10000` is 100.00 USD. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
-from fastapi import FastAPI
-from pydantic import BaseModel
+```python server.py
+"""UCP merchant server with QWED-UCP verification"""
+
+import uuid
+from decimal import Decimal, InvalidOperation
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict
 from qwed_ucp.middleware.fastapi import QWEDUCPMiddleware
 
 app = FastAPI(title="QWED-UCP Demo Merchant")
 
+# Verifies every POST, PUT and PATCH to these paths.
+# Amounts are read as UCP minor units (the default).
 app.add_middleware(
     QWEDUCPMiddleware,
-    block_on_failure=True,
-    use_advanced_guards=True
+    verify_paths=["/checkout-sessions", "/checkout"],
+    block_on_failure=True,  # Return 422 if verification fails
+    include_details=True,   # Include guard details in the error response
 )
 
-class LineItem(BaseModel):
+# The merchant's tax rate, from the merchant's own system, never from the caller.
+MERCHANT_TAX_RATE = Decimal("0.0825")
+
+
+# Every model keeps the fields it does not name, so the stored checkout
+# is the one the middleware verified.
+class UcpModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class Ucp(UcpModel):
+    version: str
+
+
+class Item(UcpModel):
     id: str
+    title: str
+    price: int
+
+
+class LineItem(UcpModel):
+    id: str
+    item: Item
     quantity: int = 1
-    price: float
 
-class CheckoutRequest(BaseModel):
+
+class Total(UcpModel):
+    type: str  # subtotal, tax, discount (negative), fulfillment, fee, total
+    amount: int
+
+
+class CheckoutRequest(UcpModel):
+    ucp: Ucp
     currency: str = "USD"
+    status: str = "incomplete"
+    tax_rate: str | float | None = None  # the basis the tax is checked against
     line_items: list[LineItem]
+    totals: list[Total]
 
-@app.post("/checkout-sessions")
+
+checkouts: dict[str, dict] = {}
+
+
+def has_merchant_rate(request: CheckoutRequest) -> bool:
+    try:
+        rate = Decimal(str(request.tax_rate)) if request.tax_rate is not None else None
+    except InvalidOperation:
+        return False
+    return rate == MERCHANT_TAX_RATE
+
+
+@app.post("/checkout-sessions", status_code=201)
 async def create_checkout(request: CheckoutRequest):
-    subtotal = sum(item.price * item.quantity for item in request.line_items)
-    tax = round(subtotal * 0.0825, 2)
-    total = round(subtotal + tax, 2)
-    
-    return {
-        "id": "checkout_123",
-        "currency": request.currency,
-        "status": "incomplete",
-        "line_items": request.line_items,
-        "totals": [
-            {"type": "subtotal", "amount": subtotal},
-            {"type": "tax", "amount": tax},
-            {"type": "total", "amount": total},
-        ]
-    }
+    # The middleware has already verified the line items, the tax and the totals.
+    if not has_merchant_rate(request):
+        raise HTTPException(422, f"tax_rate must be the merchant's rate {MERCHANT_TAX_RATE}")
+    checkout = {"id": str(uuid.uuid4()), **request.model_dump(exclude={"id"}, exclude_unset=True)}
+    checkouts[checkout["id"]] = checkout
+    return checkout
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8182)
+    uvicorn.run(app, host="127.0.0.1", port=8182)
 ```
 
-Run with:
+The middleware proves that the tax follows from the `tax_rate` the checkout carries. Only the merchant knows the rate is right, so the handler also refuses a `tax_rate` that is not its own, and a caller cannot send 0% and a tax of 0.
+
+Run the server with `python server.py`, then send a checkout:
+
 ```bash
-python server.py
+curl -X POST http://127.0.0.1:8182/checkout-sessions \
+  -H 'Content-Type: application/json' \
+  -d '{"ucp": {"version": "2026-08-25"}, "currency": "USD", "status": "incomplete",
+       "tax_rate": "0.0825",
+       "line_items": [{"id": "li_1", "quantity": 2,
+                       "item": {"id": "roses", "title": "Roses", "price": 5000}}],
+       "totals": [{"type": "subtotal", "amount": 10000}, {"type": "tax", "amount": 825},
+                  {"type": "total", "amount": 10825}]}'
 ```
+
+The server answers `201` with the stored checkout and its new `id`. The same request with a tax of `800` (and a total of `10800`) gets `422` with `code: "VERIFICATION_FAILED"`, because 800 is not 8.25% of 10000, and never reaches the handler.
