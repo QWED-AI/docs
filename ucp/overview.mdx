@@ -220,10 +220,15 @@ jobs:
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
 | `transaction-file` | Path inside the repository to a JSON file of checkouts | Yes | None |
+| `amount-format` | Releases after v0.6.1: `minor` or `decimal` | No | `minor` |
+| `spec-version` | Releases after v0.6.1: the UCP version read in the minor format, `2026-08-25` or `2026-04-08` | No | `2026-08-25` |
+| `rounding-mode` | Releases after v0.6.1: `half_up`, `half_even`, `down` or `up` | No | `half_up` |
+
+The `v0.6.1` pin takes only `transaction-file`. In releases after v0.6.1, an unknown value, or a value that holds only whitespace, fails the step with exit code 1, and the job summary prints the reading context. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ### Transaction file
 
-The file holds one UCP checkout object, or a list of them:
+The file holds one UCP checkout object, or a list of them. This sample writes amounts in decimal major units, which `v0.6.1` reads. Releases after v0.6.1 read minor units by default, so the same checkout is written with `10000`, `825` and `10825` and with the price in `item.price`:
 
 ```json
 [

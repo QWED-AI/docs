@@ -65,6 +65,9 @@ app.use(middleware);
 | `verifyPaths` | `['/checkout', '/checkout-sessions', '/payment', '/cart']` | Path fragments to verify. Pass an array or `Set` of strings. |
 | `verifyMethods` | `['POST', 'PUT', 'PATCH']` | HTTP methods to verify, compared without case. Pass an array or `Set` of strings. |
 | `blockOnFailure` | `true` | Return 422 when verification fails. Must be a boolean. |
+| `amountFormat` | `'minor'` | In releases after v0.6.1: `'minor'` or `'decimal'`. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). |
+| `specVersion` | `'2026-08-25'` | In releases after v0.6.1: the UCP version read in the minor format, `'2026-08-25'` or `'2026-04-08'`. |
+| `roundingMode` | `'half_up'` | In releases after v0.6.1: `'half_up'`, `'half_even'`, `'down'` or `'up'`. An unknown value of any of these three options throws `TypeError`. |
 | `acknowledgeFailOpen` | `false` | Must be exactly `true` when `blockOnFailure` is `false`. See [Fail-open mode](#fail-open-mode). |
 | `onVerified` | `null` | Callback run with `(result, req)` when a checkout verifies. |
 | `onFailed` | `null` | Callback run with `(result, req)` when a checkout fails verification. |
@@ -129,7 +132,7 @@ Make sure `express.json()` is registered before `createQWEDUCPMiddleware()` so t
 
 ## Error response
 
-When verification fails:
+When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context:
 
 ```json
 {
@@ -153,6 +156,8 @@ From qwed-ucp 0.6.0, the Express Money and Line Items guards apply the same rule
 - An amount with more decimal places than the currency allows, such as `1.005` USD
 - A negative amount
 - A line item with no price. Up to 0.5.0, the Line Items guard read a missing price as 0
+
+In releases after v0.6.1, the Express guards apply the minor format rules by default, in `BigInt` arithmetic. `verifyCheckoutLocally`, `verifyTotalsMath`, `verifyLineItems` and `verifyState` take the options as their second argument, such as `verifyCheckoutLocally(checkout, { amountFormat: 'decimal' })`, and the result of `verifyCheckoutLocally()` carries the `context` it was read in.
 
 Every guard result, and the result of `verifyCheckoutLocally()`, carries a `status` of `VERIFIED`, `FAILED` or `UNVERIFIABLE`. The most severe status of any guard becomes the result's `status`. The middleware answers both `FAILED` and `UNVERIFIABLE` with the 422 `VERIFICATION_FAILED` response.
 

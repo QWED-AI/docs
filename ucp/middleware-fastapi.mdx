@@ -58,6 +58,9 @@ app.add_middleware(
 | `block_on_failure` | `True` | Return 422 when verification fails. Must be a `bool`. |
 | `include_details` | `True` | Include per-guard details in the error response. |
 | `use_advanced_guards` | `True` | Also run the Discount and Currency guards. From qwed-ucp 0.6.0 the Line Items guard is a core guard, so the middleware runs it even with `use_advanced_guards=False`. Up to 0.5.0, this option also ran the Line Items guard. |
+| `amount_format` | `"minor"` | In releases after v0.6.1: `"minor"` or `"decimal"`. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). In the minor format, the Discount and Currency guards do not run, because the Money guard checks discounts. |
+| `spec_version` | `"2026-08-25"` | In releases after v0.6.1: the UCP version read in the minor format, `"2026-08-25"` or `"2026-04-08"`. |
+| `rounding_mode` | `"half_up"` | In releases after v0.6.1: `"half_up"`, `"half_even"`, `"down"` or `"up"`. An unknown value of any of these three options raises `ValueError`. |
 | `acknowledge_fail_open` | `False` | Must be exactly `True` when `block_on_failure=False`. See [Fail-open mode](#fail-open-mode). |
 
 Passing `verify_paths` or `verify_methods` as a single string (such as `verify_methods="POST"`), or as a list that holds anything but strings, raises `TypeError`. An empty list falls back to the default.
@@ -111,7 +114,7 @@ Requests to non-protected paths and methods still pass through untouched — thi
 
 ## Error response
 
-When verification fails, the middleware returns a 422 response:
+When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`):
 
 ```json
 {

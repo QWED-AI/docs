@@ -7,6 +7,64 @@ description: "Reference for QWED UCP guards including Money Guard, State Guard, 
 
 QWED-UCP includes **10 verification guards** that validate different aspects of UCP checkout data.
 
+<Note>
+The examples on this page write amounts in decimal major units (`108.25`), the format qwed-ucp 0.6.1 reads. Releases after v0.6.1 read minor units by default. See [Amount format, UCP version and rounding](#amount-format-ucp-version-and-rounding).
+</Note>
+
+---
+
+## Amount format, UCP version and rounding
+
+In releases after v0.6.1, qwed-ucp reads a checkout the way the UCP checkout specification defines it: every amount is a signed integer in the currency's minor units. `10825` is 108.25 USD, `1235` is 1.235 KWD, and `1000` is 1000 JPY. Three options set how amounts are read. They come from your configuration, never from the checkout:
+
+| Option | Python | Express | GitHub Action input | Values | Default |
+|--------|--------|---------|---------------------|--------|---------|
+| Amount format | `amount_format` | `amountFormat` | `amount-format` | `minor`, `decimal` | `minor` |
+| UCP version | `spec_version` | `specVersion` | `spec-version` | `2026-08-25`, `2026-04-08` | `2026-08-25` |
+| Rounding | `rounding_mode` | `roundingMode` | `rounding-mode` | `half_up`, `half_even`, `down`, `up` | `half_up` |
+
+```python
+from qwed_ucp import ReadingContext, UCPVerifier
+
+verifier = UCPVerifier(rounding_mode="half_even")           # minor units, UCP 2026-08-25
+legacy = UCPVerifier(amount_format="decimal")               # the format of v0.6.1
+same = UCPVerifier(context=ReadingContext(spec_version="2026-04-08"))
+```
+
+- An unknown value raises `ValueError` in Python and `TypeError` in Express. The Action step fails, and so does an Action input that holds only whitespace.
+- In Python, pass either `context=ReadingContext(...)` or the three options, not both.
+- `rounding_mode` sets how a computed amount (a rate times a base, a line's price times its quantity) is rounded, once, to a whole minor unit. `down` rounds toward zero and `up` away from zero. There is no tolerance, and a claimed amount is never rounded.
+- Every result records the context it was read in, with `amount_format`, `spec_version` (`None` in the decimal format), `rounding_mode` and `qwed_ucp_version`. A `verify_checkout()` result has it as `result.context`. A single guard's result, and that of `verify_totals_only()`, has it as `result.details["context"]`.
+
+### Minor format rules
+
+In the minor format (the default), the guards apply these rules:
+
+- **Amounts.** Every amount (totals, sub-lines, line prices and line totals, applied discounts and allocations, shipping, fees and tax lines) is an integer within ±(2^53 − 1). `100.0` reads as 100. A fraction, text, a boolean, NaN or a larger number is `FAILED`. The guards check amounts after JSON parsing, so a number a standard JSON parser reads as an integer, such as `100.0000000000000001`, is read as that integer.
+- **Signs.** `discount` and `items_discount` must be below 0. `subtotal`, `fulfillment`, `tax` and `fee` must be at least 0, and a negative `total` is refused. A wrong sign is `FAILED`, never repaired.
+- **Types.** A checkout has exactly one `subtotal` and one `total`. Other types may repeat, and their amounts are added up. Types are compared exactly, so `"Discount"` or `"discount "` is a business-defined type. A business-defined type (such as `service_charge`) needs `display_text`, and is `UNVERIFIABLE` because the guards have no basis to check it against.
+- **Sums.** An entry's `lines` must add up to its amount, and every entry other than `total`, with its sign, must add up to `total`.
+- **Bases.** Each discount and charge is still checked against a basis you supply, as described in [What each amount is checked against](#what-each-amount-is-checked-against). In the minor format, `discounts.applied` is split between `discount` and `items_discount` by the member each allocation path selects, and the line items' own `items_discount` must agree with the checkout's.
+- **Line items.** A line is `item.price × quantity × 10^-scale`, where `scale` is `item.quantity_unit.scale` (from UCP 2026-08-25), rounded once. A 2026-04-08 checkout with a `quantity_unit` is `UNVERIFIABLE`. In a line's own `totals`, only `subtotal`, `items_discount` and `total` are checked, and any other entry is `UNVERIFIABLE`. A line with only a top-level `price`, the shape v0.6.1 reads, is `UNVERIFIABLE`.
+- **Status.** The status must be one of the six UCP statuses, compared exactly: `incomplete`, `requires_escalation`, `ready_for_complete`, `complete_in_progress`, `completed` and `canceled`. `completed` needs an `order`, `requires_escalation` needs a `continue_url`, and `complete_in_progress` must have no `order` key at all. A missing status, `cancelled` or `failed` is `FAILED`. `StateGuard.verify_transition` uses the UCP checkout lifecycle.
+- **Version.** A checkout's `ucp.version` must be the configured `spec_version`. A checkout with no `ucp.version` is read as the configured one, and `null` counts as absent for `ucp` and `ucp.version`. Another supported version, or an unknown one, is `UNVERIFIABLE`. A malformed one (such as `2026-1-23`, a number, or a `ucp` that is not an object) is `FAILED`. UCP 2026-01-11 and 2026-01-23, which wrote discounts as positive amounts, are not supported.
+
+### Decimal format
+
+`amount_format="decimal"` reads amounts as v0.6.1 does: decimal major units, every amount positive, with the rules in the guard sections below. Two things differ. The rounding mode is configurable, and a checkout that declares any `ucp.version` is `UNVERIFIABLE`, because a UCP checkout's amounts are minor units. The qwed-ucp README says the decimal format is to be deprecated in 0.8.0 and removed in 1.0.0.
+
+The standalone Currency, Discount, Fee, Refund and Tip guards take no `rounding_mode`, and still round half up.
+
+<Warning>
+**Upgrading to releases after v0.6.1.** Before: v0.6.1 read amounts as positive decimal major units (`"amount": 108.25`), refused negative discounts, and read a line's top-level `price`. After: a decimal checkout no longer verifies by default.
+
+1. Convert amounts to minor units (`108.25` USD becomes `10825`, `1.235` KWD becomes `1235`), write discounts as negative amounts, and give each line item its price in `item.price`.
+2. For checkouts tagged `ucp.version` 2026-04-08, set `spec_version="2026-04-08"`, or they are `UNVERIFIABLE`.
+3. Use the UCP statuses: `canceled`, not `cancelled`. `failed` is no longer a status, and a checkout must have one.
+4. To keep the old reading for now, pass `amount_format="decimal"`. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
+5. Upgrade the services that check attestation tokens together with the ones that issue them. See [Attestation guard](#10-attestation-guard).
+</Warning>
+
 ---
 
 ## 1. Money guard
@@ -419,6 +477,10 @@ The `currency` argument of `FeeGuard`, `TipGuard`, `DiscountGuard` and `RefundGu
 
 **Generates cryptographic proofs (JWTs) for verification results.**
 
+<Note>
+In releases after v0.6.1, every token records the reading context it was issued in, and its issuer is `qwed-ucp-attestation/v2`. `verify_attestation` refuses a token with no context or with another context. A v0.6.1 reader refuses these tokens with `Invalid issuer`, and a newer reader refuses v0.6.1 tokens, so upgrade the services that issue tokens and the ones that check them together. `AttestationGuard` raises `ValueError` when you give it a verifier that reads amounts in another context. `create_receipt` records the context too.
+</Note>
+
 ### Usage - sign a checkout
 
 Every attestation is bound to a **single verification event**. You must pass a unique `transaction_attempt_id` and a one-time `request_nonce` when signing — the same values must be supplied at verify time. This prevents an attestation from one checkout being replayed against another.
@@ -606,7 +668,8 @@ print(receipt["engine"])                  # "QWED-Deterministic-v1"
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `iss` | `string` | Always `"qwed-ucp-attestation"` |
+| `iss` | `string` | `"qwed-ucp-attestation"` up to v0.6.1, and `"qwed-ucp-attestation/v2"` in releases after v0.6.1 |
+| `context` | `object` | In releases after v0.6.1: the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`) the checkout was verified in |
 | `jti` | `string` | Unique attestation ID (UUID) — used for single-use enforcement |
 | `iat` | `int` | Issued-at Unix timestamp |
 | `exp` | `int` | Expiration timestamp (1 hour after issuance) |
