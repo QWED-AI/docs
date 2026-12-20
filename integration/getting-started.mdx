@@ -1,132 +1,92 @@
 ---
 sidebar_position: 1
 title: "Getting started"
-description: "Set up QWED in your development environment. Covers backend server architecture, cloning, installing, and configuring LLM providers for verification."
+description: "Run a QWED server on your machine, create an API key, and verify your first claims from Python, TypeScript or Go."
 ---
 
-Learn how to set up and run QWED in your development environment.
+Run a QWED server on your machine, create an API key, and verify your first claims.
 
-<Warning>
-**Don't call your LLM directly.** QWED runs as a backend server with your LLM API keys configured in environment variables. See [Common pitfalls](./common-pitfalls) for details.
-</Warning>
+## How the pieces fit
 
----
-
-## Architecture overview
-
-QWED uses a **backend server model**:
+You run the QWED server. Your application calls it through an SDK:
 
 ```text
 Your application
-  ↓ (SDK calls)
-QWED backend server (you run this)
-  ├─ Your LLM API key (from .env)
-  ├─ LLM calls (OpenAI/Anthropic/etc)
-  ├─ Formal verifiers (SymPy, Z3)
-  └─ Returns verified result
+  ↓ (SDK calls, with a QWED API key)
+QWED server (you run this)
+  ├─ Verification engines: SymPy, Z3, code and SQL analysis
+  └─ Your model provider, only for natural-language and logic requests
 ```
+
+The maths, code and SQL engines call no model. You state the claim, and the engine decides it.
 
 ---
 
-## Step 1: Clone and install
+## Step 1: Install the server
+
+Use Python 3.10 or later, in a new folder. Python 3.12 or later needs no extra step:
 
 ```bash
-# Clone the repository
-git clone https://github.com/QWED-AI/qwed-verification.git
-cd qwed-verification
-
-# Install Python dependencies
-pip install -r requirements.txt
+mkdir qwed-server && cd qwed-server
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install "qwed[server]"
 ```
 
----
-
-## Step 2: Configure LLM provider
-
-QWED is **model agnostic** — select any LLM based on your needs:
-
-### Create environment file
+With Python 3.10 or 3.11, also remove setuptools from the virtual environment. The server checks Python's startup files and refuses to start while the one that setuptools adds, `distutils-precedence.pth`, is there:
 
 ```bash
-# Copy example configuration
-cp .env.example .env
+pip uninstall -y setuptools
 ```
 
-### Select your LLM provider
-
-Edit `.env` and add your API key for one provider:
-
-<Tabs>
-  <Tab title="OpenAI">
-    ```bash
-    # .env
-    ACTIVE_PROVIDER=openai
-    OPENAI_API_KEY=sk-proj-...
-    ```
-
-    **Get an API key:** [https://platform.openai.com/api-keys](https://platform.openai.com/api-keys)
-  </Tab>
-  <Tab title="Anthropic Claude">
-    ```bash
-    # .env
-    ACTIVE_PROVIDER=anthropic
-    ANTHROPIC_API_KEY=sk-ant-api03-...
-    ```
-
-    **Get an API key:** [https://console.anthropic.com](https://console.anthropic.com)
-  </Tab>
-  <Tab title="Azure OpenAI">
-    ```bash
-    # .env
-    ACTIVE_PROVIDER=azure_openai
-    AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
-    AZURE_OPENAI_API_KEY=...
-    AZURE_OPENAI_DEPLOYMENT=gpt-4
-    AZURE_OPENAI_API_VERSION=2024-02-01
-    ```
-
-    **Get Credentials:** [https://portal.azure.com](https://portal.azure.com) → Azure OpenAI Service
-  </Tab>
-  <Tab title="Google Gemini">
-    ```bash
-    # .env
-    ACTIVE_PROVIDER=gemini
-    GOOGLE_API_KEY=AIzaSy...
-    ```
-
-    **Get an API key:** [https://makersuite.google.com/app/apikey](https://makersuite.google.com/app/apikey)
-  </Tab>
-</Tabs>
-
-<Tip>
-For AWS Bedrock and more options, see [LLM configuration](https://github.com/QWED-AI/qwed-verification/blob/main/docs/LLM_CONFIGURATION.md).
-</Tip>
+To keep setuptools, allow that file by its digest. See [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities).
 
 ---
 
-## Step 3: Run the QWED backend server
+## Step 2: Set up and start the server
+
+The server doesn't start without `QWED_CORS_ORIGINS`, the web origins that may call it from a browser. `qwed init` doesn't set it, so write it to `.env` first:
 
 ```bash
-# Start the backend server
-python -m qwed_api
-
-# You should see:
-# INFO: Uvicorn running on http://0.0.0.0:8000
+echo "QWED_CORS_ORIGINS=http://localhost:3000" >> .env
+qwed init
 ```
 
-**Keep this terminal running.** The server must stay active.
+`qwed init` asks for a model provider, its key and a model, then for the owner's email and password. It saves the settings and the server's secrets to `.env`, starts the server on `http://localhost:8000`, and prints your QWED API key once. Copy the key:
+
+```bash
+export QWED_API_KEY=qwed_live_...
+```
+
+See [LLM configuration](/getting-started/llm-configuration) for the providers and [`qwed init`](/advanced/cli#qwed-init-onboarding-and-bootstrap) for every option.
+
+Check that the server answers:
+
+```bash
+curl http://localhost:8000/health
+```
+
+The server keeps running in the background. To start it again later, run this in the same folder, where `.env` and the database are:
+
+```bash
+python -m uvicorn qwed_new.api.main:app --port 8000
+```
+
+To run the server with Docker instead, see [Self-hosting](/advanced/self-hosting).
 
 ---
 
-## Step 4: Install the SDK
+## Step 3: Install the SDK
 
-In a **new terminal**, install the QWED SDK in your project:
+Install the SDK in your application:
 
 <Tabs>
   <Tab title="Python">
     ```bash
     pip install qwed
     ```
+
+    The package is `qwed`, and the module you import is `qwed_sdk`.
   </Tab>
   <Tab title="TypeScript">
     ```bash
@@ -135,140 +95,112 @@ In a **new terminal**, install the QWED SDK in your project:
   </Tab>
   <Tab title="Go">
     ```bash
-    go get github.com/QWED-AI/qwed-verification/sdk-go/v11
+    go get github.com/QWED-AI/qwed-verification/sdk-go/v17
     ```
   </Tab>
 </Tabs>
 
 ---
 
-## Step 5: Use the SDK
+## Step 4: Verify your first claims
 
-Connect your application to the local QWED backend:
+State a maths claim with `=`. Then check that the server admits the answer before you act on it:
 
 <Tabs>
   <Tab title="Python">
     ```python
-    from qwed import QWEDClient
-    
-    # Connect to local backend
+    import os
+
+    import httpx
+    from qwed_sdk import QWEDClient
+
     client = QWEDClient(
-        api_key="qwed_local",  # Local auth key
-        base_url="http://localhost:8000"
+        api_key=os.environ["QWED_API_KEY"],
+        base_url="http://localhost:8000",
     )
-    
-    # Verify a mathematical claim
-    result = client.verify("Is 2+2 equal to 4?")
-    
-    print(result.verified)  # True
-    print(result.evidence)  # {"calculated": 4, "claimed": 4}
+
+    try:
+        result = client.verify_math("200 * 15 / 100 = 30")
+        print(result.status)       # VERIFIED
+        print(result.is_verified)  # True: the claim holds, and the server admits it
+
+        result = client.verify_math("2 + 2 = 5")
+        print(result.status)       # VERIFIED: QWED proved the claim false
+        print(result.is_verified)  # False
+
+        result = client.verify_code("eval(user_input)", language="python")
+        print(result.is_verified)  # False: the code is not safe
+    except httpx.HTTPError as error:  # No connection, a timeout or an HTTP error answer
+        print("Not verified:", error)
     ```
   </Tab>
   <Tab title="TypeScript">
     ```typescript
-    import { QWEDClient } from '@qwed-ai/sdk';
-    
-    // Connect to local backend
+    import { QWEDClient, isAdmitted } from '@qwed-ai/sdk';
+
     const client = new QWEDClient({
-      apiKey: 'qwed_local',
+      apiKey: process.env.QWED_API_KEY!,
       baseUrl: 'http://localhost:8000'
     });
-    
-    // Verify a mathematical claim
-    const result = await client.verify('Is 2+2 equal to 4?');
-    
-    console.log(result.verified);  // true
-    console.log(result.evidence);  // {calculated: 4, claimed: 4}
+
+    try {
+      const holds = await client.verifyMath('200 * 15 / 100 = 30');
+      console.log(holds.status);       // VERIFIED
+      console.log(isAdmitted(holds));  // true: the claim holds, and the server admits it
+
+      const wrong = await client.verifyMath('2 + 2 = 5');
+      console.log(wrong.status);       // VERIFIED: QWED proved the claim false
+      console.log(isAdmitted(wrong));  // false
+
+      const code = await client.verifyCode('eval(user_input)', { language: 'python' });
+      console.log(isAdmitted(code));   // false: the code is not safe
+    } catch (error) {  // No connection, a timeout or an HTTP error answer
+      console.error('Not verified:', error);
+    }
     ```
+
+    Run this in Node.js, on your server. In browser code, anyone who opens the page can read the API key.
   </Tab>
   <Tab title="Go">
     ```go
     package main
-    
+
     import (
         "context"
         "fmt"
-        qwed "github.com/QWED-AI/qwed-verification/sdk-go/v11"
+        "log"
+        "os"
+
+        qwed "github.com/QWED-AI/qwed-verification/sdk-go/v17"
     )
-    
+
     func main() {
-        client := qwed.NewClient("qwed_local", qwed.WithBaseURL("http://localhost:8000"))
-        
-        result, err := client.Verify(context.Background(), "Is 2+2 equal to 4?")
+        ctx := context.Background()
+        client := qwed.NewClient(os.Getenv("QWED_API_KEY"), qwed.WithBaseURL("http://localhost:8000"))
+
+        holds, err := client.VerifyMath(ctx, "200 * 15 / 100 = 30")
         if err != nil {
-            panic(err)
+            log.Fatal(err)
         }
-        
-        fmt.Println(result.Verified)  // true
+        fmt.Println(holds.Status, holds.IsAdmitted()) // VERIFIED true
+
+        wrong, err := client.VerifyMath(ctx, "2 + 2 = 5")
+        if err != nil {
+            log.Fatal(err)
+        }
+        fmt.Println(wrong.Status, wrong.IsAdmitted()) // VERIFIED false
     }
     ```
   </Tab>
 </Tabs>
 
----
+<Warning>
+`VERIFIED` means that QWED reached a proof, which can be a proof that the claim is false. Act on `is_verified` in Python, `isAdmitted()` in TypeScript or `IsAdmitted()` in Go, never on `status` alone.
+</Warning>
 
-## Verify installation
+### Natural-language questions
 
-Run this test to ensure everything is working:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    from qwed import QWEDClient
-    
-    client = QWEDClient(
-        api_key="qwed_local",
-        base_url="http://localhost:8000"
-    )
-    
-    # Test 1: Math verification
-    assert client.verify("2+2=4").verified == True
-    print("✅ Math verification works!")
-    
-    # Test 2: Error detection
-    assert client.verify("2+2=5").verified == False
-    print("✅ Error detection works!")
-    
-    # Test 3: Code security
-    result = client.verify_code("eval(user_input)", language="python")
-    assert result.blocked == True
-    print("✅ Security detection works!")
-    
-    print("\n🎉 QWED is working correctly!")
-    ```
-  </Tab>
-  <Tab title="TypeScript">
-    ```typescript
-    import { QWEDClient } from '@qwed-ai/sdk';
-    
-    const client = new QWEDClient({
-      apiKey: 'qwed_local',
-      baseUrl: 'http://localhost:8000'
-    });
-    
-    async function testIntegration() {
-      // Test 1: Math verification
-      const result1 = await client.verify('2+2=4');
-      console.assert(result1.verified === true);
-      console.log('✅ Math verification works!');
-    
-      // Test 2: Error detection  
-      const result2 = await client.verify('2+2=5');
-      console.assert(result2.verified === false);
-      console.log('✅ Error detection works!');
-    
-      // Test 3: Code security
-      const result3 = await client.verifyCode('eval(user_input)', { language: 'python' });
-      console.assert(result3.blocked === true);
-      console.log('✅ Security detection works!');
-    
-      console.log('\n🎉 QWED is working correctly!');
-    }
-    
-    testIntegration();
-    ```
-  </Tab>
-</Tabs>
+`client.verify("What is 15% of 200?")` asks your model to translate the question into an expression, then verifies that expression. Nothing checks that the model translated your question correctly, so the server never admits the answer: `is_verified` is always `False`. When you need a result to act on, state the claim yourself with `verify_math()`.
 
 ---
 
@@ -277,50 +209,39 @@ Run this test to ensure everything is working:
 Once your integration is working:
 
 - [Common pitfalls](./common-pitfalls) — avoid integration mistakes
-- [Testing your integration](./testing) — validate your setup
-- [Production deployment](./production) — deploy with confidence
+- [Testing your integration](./testing) — run a pytest suite against your server
+- [Production deployment](./production) — go-live checklist
 
 ---
 
 ## Troubleshooting
 
-### Backend won't start
+### `qwed init` prints "Failed to start local server"
 
-**Problem:**
+`qwed init` doesn't show why the server stopped. Start the server by hand to see its error:
 
-```text
-Error: ANTHROPIC_API_KEY environment variable not set
+```bash
+python -m uvicorn qwed_new.api.main:app --port 8000
 ```
 
-**Solution:** Check your `.env` file has the correct API key for your selected provider.
+| Error | What to do |
+| --- | --- |
+| `QWED_CORS_ORIGINS must be configured` | Add the `QWED_CORS_ORIGINS` line to `.env` in the current folder |
+| `Environment integrity verification failed` | With Python 3.10 or 3.11, remove setuptools as in [Step 1](#step-1-install-the-server). For any other file that the error names, see [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities) |
 
----
+If the server starts by hand without an error, stop it and run `qwed init` again.
 
-### SDK can't connect
+### The SDK can't connect
 
-**Problem:**
+The Python client raises `httpx.ConnectError`. Check that `curl http://localhost:8000/health` answers and that `base_url` names the same address.
 
-```text
-Connection refused to http://localhost:8000
-```
+### The server answers 401
 
-**Solution:**
+The API key is wrong, expired or revoked. Check the key for extra spaces, or create a new one with [`POST /auth/api-keys`](/api/authentication).
 
-1. Make sure backend is running (`python -m qwed_api`)
-2. Check backend terminal for errors
-3. Verify port 8000 is not blocked
+### `is_verified` is `False` when you expect `True`
 
----
-
-### Wrong results
-
-**Problem:** Verification results are incorrect or unexpected.
-
-**Solution:**
-
-1. Check which LLM provider you configured
-2. Verify your API key is valid
-3. See [Testing guide](./testing) for detailed diagnostics
+Print `result.status` and `result.result["agent_message"]`. A maths expression without `=` states no claim, so its status is `UNVERIFIABLE`. See [Troubleshooting](./troubleshooting#verification-results).
 
 ---
 
@@ -328,4 +249,4 @@ Connection refused to http://localhost:8000
 
 - [Community support](https://github.com/QWED-AI/qwed-verification/discussions)
 - Email: [support@qwedai.tech](mailto:support@qwedai.tech)
-- [Full documentation](https://docs.qwedai.tech)
+- [Full documentation](https://docs.qwedai.tech/intro)

@@ -76,52 +76,35 @@ Some endpoints (image, stats) use multipart form data instead of JSON.
 
 ## Response format
 
-Responses vary by engine. A typical natural language verification response:
+Responses vary by engine. This is the response of `POST /verify/math` for `2 + 2 = 4`, shortened:
 
 ```json
 {
   "status": "VERIFIED",
-  "user_query": "What is 15% of 200?",
-  "translation": {
-    "expression": "0.15 * 200",
-    "claimed_answer": 30.0,
-    "reasoning": "15% as decimal is 0.15, multiply by 200",
-    "confidence": 0.95
-  },
-  "verification": {
-    "calculated_value": 30.0,
-    "is_correct": true,
-    "diff": 0.0
-  },
-  "final_answer": 30.0,
-  "latency_ms": 245.3
+  "agent_message": "Identity is true",
+  "is_valid": true,
+  "proof_ref": "sha256:...",
+  "attestation": "eyJ...",
+  "admission": "ADMIT"
 }
 ```
 
+Act only when `admission` is `ADMIT`. A claim proven false is `VERIFIED` too.
+
 See [All endpoints](/api/endpoints) for engine-specific response schemas.
 
-## Status codes
+## Errors
 
-| Code | Meaning |
-| --- | --- |
-| 200 | Success |
-| 400 | Bad request |
-| 401 | Unauthorized |
-| 429 | Rate limited |
-| 500 | Server error |
+The server answers a refused request with an HTTP status and `{"detail": "..."}`. See [Errors](/api/errors) for each status.
 
 ## Rate limits
 
-| Plan | Requests/min | Requests/day |
-| --- | --- | --- |
-| Free | 60 | 1,000 |
-| Pro | 600 | 50,000 |
-| Enterprise | Unlimited | Unlimited |
+You set the limits on the server you run. By default, it accepts 100 requests a minute for each API key and 1,000 for all keys together. See [Rate limits](/api/rate-limits).
 
 ## Detailed reference
 
 - [All endpoints](/api/endpoints)
 - [Authentication](/api/authentication)
-- [Error codes](/api/errors)
+- [Errors](/api/errors)
 - [Rate limits](/api/rate-limits)
 - [DSL reference](/api/dsl-reference)

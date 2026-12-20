@@ -728,6 +728,42 @@ Send the value you expect with `=`. An expression without `=` states no claim, s
 
 ---
 
+## Maths context
+
+<Info>Changed in v17.0.1</Info>
+
+`POST /verify/math` takes an optional `context` object, and a `/verify/batch` maths item takes one in `params.context`. QWED applies a context or refuses it. It never ignores one.
+
+| Expression | Context QWED applies | Refused |
+| --- | --- | --- |
+| Identity (with `=`) | None. QWED decides an identity for unrestricted symbols. | Any key, `{"domain": "real"}` included |
+| Expression without `=` | `{"domain": "real"}`: a value that is not real, such as `sqrt(-1)`, is `BLOCKED` | Any other key, and any other value for `domain` |
+
+Leaving `context` out, sending `null` and sending `{}` all mean no context. The answer and its `proof_ref` are the same as without one. A context that is not an object is refused.
+
+When QWED applies the real domain, the answer names it in `developer_fields.context_applied`:
+
+```json
+{
+  "expression": "sqrt(-1)",
+  "context": {"domain": "real"}
+}
+```
+
+This request returns `BLOCKED` with admission `BLOCKED` and `developer_fields.context_applied` set to `{"domain": "real"}`. Without the context, the same expression returns `UNVERIFIABLE`.
+
+A refused context stops the request before the engine runs:
+
+- **`POST /verify/math`** returns `400`. The `detail` names the key when it is a plain name (an ASCII letter or `_`, then up to 31 ASCII letters, digits or `_`), for example `Unsupported context key 'assume': no context is applied to an identity (an expression with '='), which is decided for unrestricted symbols.`
+- **`/verify/batch`** marks the maths item `failed`, with the message as its `error`, and the item carries no verdict. An item whose `params` is not an object or `null` fails too.
+- **`POST /verification-context/from-diagnostic`** returns a `BLOCKED` · `DENY` document with the outcome `inputs_invalid` when `engine_inputs.context` is refused. See [`create_verification_context_from_diagnostic()`](/sdks/python#create_verification_context_from_diagnostic-diagnostic-query-verifier).
+
+QWED doesn't apply assumptions. A claim that holds only under one, such as `sqrt(x**2) = x` for `x > 0`, can't be sent as an identity with the assumption beside it. Sent without a context, `sqrt(x**2) = x` is `VERIFIED` with `is_valid: false`, because it is false for unrestricted `x`.
+
+Before this change, `/verify/math` applied only `{"domain": "real"}`, and only to an expression without `=`. It ignored every other key, and any context sent with an identity, so `sqrt(x**2) = x` with `{"assume": "x > 0"}` was answered as proven false. A `/verify/batch` maths item ignored `params.context`.
+
+---
+
 ## Expression input rules
 
 Every math expression passes through a layered structural validator before SymPy evaluates it. The validator runs in order: NFKC Unicode normalization, an ASCII character-set gate, a construct denylist, and an AST node-type allowlist. An expression that fails any layer is rejected before evaluation.

@@ -1,5 +1,5 @@
 ---
-title: "Prompt injection defense and QWED security hardening"
+title: "QWED security hardening: prompt injection defense"
 sidebarTitle: "Security hardening"
 description: "Harden QWED for production with prompt injection defense, secret management, network security, authentication, and OWASP LLM Top 10 compliance."
 ---
@@ -7,7 +7,7 @@ description: "Harden QWED for production with prompt injection defense, secret m
 This guide provides instructions for hardening your QWED deployment for production environments. It covers prompt injection defense, secret management, network security, authentication, and compliance with OWASP LLM Top 10.
 
 <Note>
-Security fixes are released for the latest version only, currently **QWED 9.1.x**. Earlier versions get no security fixes. If you are running an earlier version, upgrade before applying the guidance below.
+Security fixes are released for the latest version only, currently **QWED 17.0.x**. Earlier versions get no security fixes. If you are running an earlier version, upgrade before applying the guidance below.
 </Note>
 
 ## 1. Secret management
@@ -47,7 +47,7 @@ envconsul -prefix qwed/prod/ qwed-api
 ### Critical secrets
 ### Required secrets
 
-<Info>Changed in releases after v15.0.1</Info>
+<Info>Changed in v16.0.0</Info>
 
 The server no longer requires `API_KEY_SECRET` and ignores it if you set it. Nothing read its value: `QWED_API_KEY_LOOKUP_SECRET` keys API-key and agent-token digests, `QWED_JWT_SECRET_KEY` signs session tokens, and `QWED_AUDIT_SECRET_KEY` signs the audit chain. An existing `.env` file, Compose file or Kubernetes Secret that still sets `API_KEY_SECRET` keeps working.
 
@@ -85,15 +85,15 @@ You can adjust the rate limits using environment variables:
 
 | Environment Variable | Default | Description |
 |----------------------|---------|-------------|
-| `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Max requests per minute **per API key**. |
-| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Time window in seconds. |
+| `QWED_RATE_LIMIT_PER_KEY` | `100` | Max requests per minute **per API key**. |
+| `QWED_RATE_LIMIT_GLOBAL` | `1000` | Max requests per minute for all API keys together. |
 | `QWED_RATE_LIMIT_PER_IP` | `10` | Max requests per minute **per client IP** on anonymous `/auth/*` routes. Must be at least 1. |
 | `QWED_AUTH_TRUSTED_PROXIES` | empty | Comma-separated proxy IPs/CIDRs trusted to set `X-Forwarded-For` for per-IP throttling. |
 
 **Example:**
 ```bash
-export RATE_LIMIT_REQUESTS_PER_MINUTE=50
-export RATE_LIMIT_WINDOW_SECONDS=60
+export QWED_RATE_LIMIT_PER_KEY=50
+export QWED_RATE_LIMIT_GLOBAL=500
 ```
 
 #### Thread-safe in-memory limiter
@@ -103,7 +103,7 @@ export RATE_LIMIT_WINDOW_SECONDS=60
 The in-memory rate limiter is now thread-safe. All check-and-record operations are protected by a lock, which prevents race conditions when multiple threads handle concurrent requests in a single process. This eliminates a class of bypass where two requests arriving simultaneously could both pass the limit check before either was recorded.
 
 #### Redis backing (recommended)
-The default in-memory limiter does not scale across multiple worker processes or replicas. For high-availability deployments, use a Redis-backed rate limiter to ensure consistent enforcement across your cluster.
+Redis shares one limit across worker processes and replicas: 60 natural-language and logic requests per minute for each organization. Each process counts the limits in the table above on its own, with or without Redis, so more processes admit more requests.
 
 <Note>
 The Redis-backed rate limiter uses a **fail-closed** policy. If Redis becomes unreachable at runtime, requests are denied rather than allowed through. This prevents a Redis outage from silently disabling rate limiting. An in-memory fallback is only used when Redis is unavailable at initialization time.
@@ -499,7 +499,7 @@ QWED_LEAK_FEEDBACK_URL=https://scanner.example.com/feedback
 Raw mode transmits live secrets back out of your deployment. Enable `QWED_LEAK_FEEDBACK_SEND_RAW` only when the receiving scanner requires plaintext tokens. In raw mode, QWED emits no feedback log lines, so delivery results are not logged.
 </Note>
 
-See the [`POST /webhooks/secret-scanning`](/api/endpoints#post-%2Fwebhooks%2Fsecret-scanning) reference for the request/response contract and the full status-code table.
+See the [`POST /webhooks/secret-scanning`](/api/admin-endpoints#post-%2Fwebhooks%2Fsecret-scanning) reference for the request/response contract and the full status-code table.
 
 ---
 

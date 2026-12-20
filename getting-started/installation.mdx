@@ -31,7 +31,7 @@ qwed test    # 12 deterministic tests — all must pass before production
 
 ### Requirements
 - Python 3.10+
-- Optional: Redis (for caching)
+- Optional: Redis (for rate limiting across server processes)
 
 ### Symbolic engine (optional)
 
@@ -57,7 +57,7 @@ pnpm add @qwed-ai/sdk
 ## Go SDK
 
 ```bash
-go get github.com/QWED-AI/qwed-verification/sdk-go/v11@v11.0.0
+go get github.com/QWED-AI/qwed-verification/sdk-go/v17@v17.0.2
 ```
 
 ## Rust SDK
@@ -65,7 +65,7 @@ go get github.com/QWED-AI/qwed-verification/sdk-go/v11@v11.0.0
 ```toml
 # Cargo.toml
 [dependencies]
-qwed = "11.0.0"
+qwed = "17.0.2"
 ```
 
 ---
@@ -102,21 +102,20 @@ The `qwedai/qwed-verification` image on Docker Hub runs the API server on port 8
 ```bash
 # Generate each secret once and keep it. Changing the lookup or audit key later
 # invalidates existing API keys or audit signatures.
-for name in API_KEY_SECRET QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
+for name in QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
   export "$name=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 done
 
 docker run -p 8000:8000 \
   -v qwed-data:/var/lib/qwed \
   -e QWED_CORS_ORIGINS="http://localhost:3000" \
-  -e API_KEY_SECRET \
   -e QWED_JWT_SECRET_KEY \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
-  qwedai/qwed-verification:11.0.0
+  qwedai/qwed-verification:17.0.2
 ```
 
-Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag above, refuse to start without `API_KEY_SECRET`. Releases after v15.0.1 ignore it.
+Server images from 8.0.0 to 15.0.1 also need `API_KEY_SECRET`. Later ones ignore it.
 
 The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host.
 
@@ -128,10 +127,10 @@ The image runs the API server from version 8.0.0. Earlier tags ran the QWED GitH
 
 | Service | URL |
 |---------|-----|
-| API | http://localhost:8000 |
-| Grafana | http://localhost:3000 |
-| Prometheus | http://localhost:9090 |
-| Jaeger | http://localhost:16686 |
+| API | `http://localhost:8000` |
+| Grafana | `http://localhost:3000` |
+| Prometheus | `http://localhost:9090` |
+| Jaeger | `http://localhost:16686` |
 
 > **Enterprise support coming soon:** Managed hosting and dedicated support. Contact support@qwedai.tech
 

@@ -43,7 +43,7 @@ Docker Hub tags before 8.0.0 ran the GitHub Action, not the API server. `latest`
 `deploy/docker-compose.yml` orchestrates:
 - **qwed-core**: The main API server, built from the `server` target. Its data lives in the `qwed-data` volume.
 - **postgres**: Primary database.
-- **redis**: Cache and rate limiting.
+- **redis**: Rate limiting.
 - **jaeger**: Distributed tracing.
 - **prometheus**: Metrics collection. Scrapes the API at `qwed-core:8000`.
 - **grafana**: Observability dashboards, with Prometheus and Jaeger data sources provisioned.
@@ -119,11 +119,11 @@ services:
 Add `ACTIVE_PROVIDER`, the provider's key, and its model (here `OPENAI_API_KEY` and `OPENAI_MODEL`) to `deploy/.env`: an unset one is passed empty. Then start with `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.override.yml up -d`, using the variables of the provider you run.
 
 Access the services:
-- **API**: http://localhost:8000
-- **API Docs**: http://localhost:8000/docs
-- **Grafana**: http://localhost:3000
-- **Prometheus**: http://localhost:9090
-- **Jaeger**: http://localhost:16686
+- **API**: `http://localhost:8000`
+- **API Docs**: `http://localhost:8000/docs`
+- **Grafana**: `http://localhost:3000`
+- **Prometheus**: `http://localhost:9090`
+- **Jaeger**: `http://localhost:16686`
 
 ### Run the image without Compose
 
@@ -132,7 +132,7 @@ Pass the required secrets to `docker run` from your shell, so no value is writte
 ```bash
 # Generate each secret once and keep it. Changing the lookup or audit key later
 # invalidates existing API keys or audit signatures.
-for name in API_KEY_SECRET QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
+for name in QWED_JWT_SECRET_KEY QWED_API_KEY_LOOKUP_SECRET QWED_AUDIT_SECRET_KEY; do
   export "$name=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 done
 # For Postgres, also export DATABASE_URL from your secrets manager. Left unset,
@@ -141,15 +141,14 @@ done
 docker run -d -p 8000:8000 \
   -v qwed-data:/var/lib/qwed \
   -e QWED_CORS_ORIGINS="https://app.yourcompany.com" \
-  -e API_KEY_SECRET \
   -e QWED_JWT_SECRET_KEY \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
   -e DATABASE_URL \
-  qwedai/qwed-verification:11.0.0
+  qwedai/qwed-verification:17.0.2
 ```
 
-Omit `DATABASE_URL` to use the SQLite database in the `qwed-data` volume. Server images from 8.0.0 to 15.0.1, including the `11.0.0` tag above, refuse to start without `API_KEY_SECRET`. Releases after v15.0.1 ignore it, so you can drop it from the loop and the `-e` flags once you run one of them. The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. The same applies to the signing-key command below.
+Omit `DATABASE_URL` to use the SQLite database in the `qwed-data` volume. If you run an image from 8.0.0 to 15.0.1, also generate and pass `API_KEY_SECRET`: those releases refuse to start without it. The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. The same applies to the signing-key command below.
 
 ### Attestation signing key
 
@@ -163,12 +162,11 @@ docker run -p 8000:8000 \
   -v "$PWD/attestation-key.pem:/run/secrets/attestation-key.pem:ro" \
   -e QWED_SIGNING_KEY_FILE=/run/secrets/attestation-key.pem \
   -e DATABASE_URL \
-  -e API_KEY_SECRET \
   -e QWED_JWT_SECRET_KEY \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
   -e QWED_CORS_ORIGINS="https://app.yourcompany.com" \
-  qwedai/qwed-verification:11.0.0
+  qwedai/qwed-verification:17.0.2
 ```
 
 Keep the key file out of version control. See [Signing keys](/advanced/attestations#signing-keys).
@@ -203,7 +201,7 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    ```
    The template ships with empty values for `DATABASE_URL`, `QWED_JWT_SECRET_KEY`, `QWED_API_KEY_LOOKUP_SECRET`, `QWED_AUDIT_SECRET_KEY`, the optional `QWED_SIGNING_KEY`, and the LLM provider keys. Fill in every value not marked optional, and the key of the provider you use. The server refuses to start while the JWT or lookup secret is empty, and fails closed on the first audit write while the audit secret is empty. The Secret holds `DATABASE_URL` (not the ConfigMap) because it contains credentials.
 
-   The template no longer lists `API_KEY_SECRET`, but server images from 8.0.0 to 15.0.1, including the `11.0.0` tag these pages use, refuse to start without it. While you run one of them, add `API_KEY_SECRET` with a generated value under `stringData` in your copy.
+   The template no longer lists `API_KEY_SECRET`, but server images from 8.0.0 to 15.0.1 refuse to start without it. While you run one of them, add `API_KEY_SECRET` with a generated value under `stringData` in your copy.
 
    `cp -n` leaves a copy you have already filled in as it is. The repository never commits a copy outside its checkout, and switching releases does not overwrite it. Keep the copy out of any other repository as well.
    ```bash
@@ -221,7 +219,7 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    </Tip>
 
 3. **Deploy Application**
-   `deploy/kubernetes/deployment.yaml` pins `docker.io/qwedai/qwed-verification:11.0.0`. The first tag of the API server image is 8.0.0. Don't point the Deployment at an earlier tag, because earlier tags ran the GitHub Action.
+   `deploy/kubernetes/deployment.yaml` pins `docker.io/qwedai/qwed-verification:17.0.2`. The first tag of the API server image is 8.0.0. Don't point the Deployment at an earlier tag, because earlier tags ran the GitHub Action.
    ```bash
    kubectl apply -f deploy/kubernetes/deployment.yaml
    kubectl apply -f deploy/kubernetes/service.yaml
@@ -318,7 +316,7 @@ Run one worker per database. Every verification request appends an audit row, an
 |----------|-------------|---------|----------|
 | `DATABASE_URL` | Postgres connection string | `sqlite:///./qwed.db` | Yes (Prod) |
 | `REDIS_URL` | Redis connection string | `redis://localhost:6379/0` | Yes (Prod) |
-| `API_KEY_SECRET` | Nothing reads its value. Releases from v5.1.0 to v15.0.1 refuse to start without it. Releases after v15.0.1 ignore it | None | v5.1.0 to v15.0.1 only |
+| `API_KEY_SECRET` | Nothing reads its value. Releases from v5.1.0 to v15.0.1 refuse to start without it. v16.0.0 and later ignore it | None | v5.1.0 to v15.0.1 only |
 | `QWED_CORS_ORIGINS` | Comma-separated list of allowed CORS origins | None (must be set) | **YES** |
 | `QWED_SKIP_ENV_INTEGRITY_CHECK` | Set to `true` to bypass startup environment integrity check | `false` | No |
 | `QWED_ALLOWED_STARTUP_PTH_FILES` | Comma-separated `.pth` startup hooks to allow at startup. A plain name (`my_hook.pth`) is allowed but still scanned for suspicious patterns. A digest pin (`my_hook.pth:sha256:<64 hex>`) is allowed only while the file's SHA-256 matches, and isn't scanned. A malformed pin stops the server at startup. See [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities) | Unset | No |
@@ -402,7 +400,7 @@ Before going to production, ensure the following:
 - [ ] Enable persistence (RDB/AOF).
 
 ### 3. Security
-- [ ] **Set `API_KEY_SECRET` on v5.1.0 to v15.0.1**: These releases refuse to start without it. Generate a value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Releases after v15.0.1 ignore it.
+- [ ] **Set `API_KEY_SECRET` on v5.1.0 to v15.0.1**: These releases refuse to start without it. Generate a value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. v16.0.0 and later ignore it.
 - [ ] **Set `QWED_CORS_ORIGINS`**: Explicitly list your allowed origins (e.g., `https://app.yourcompany.com`). The server will not start without this.
 - [ ] **Set `QWED_AUDIT_SECRET_KEY`**: Required. The server will not start without it. Store it in a secrets manager and don't rotate it without archiving the existing audit trail.
 - [ ] **Leave `QWED_ENABLE_AUDIT_SEED` unset**: Keeps `POST /audit/seed` disabled so sample rows never enter the production audit trail.

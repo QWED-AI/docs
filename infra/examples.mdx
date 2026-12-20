@@ -1,10 +1,17 @@
 ---
 sidebar_position: 3
-title: "Usage examples"
+title: "QWED Infra examples: Terraform, IAM and cost"
+sidebarTitle: "Usage examples"
 description: "QWED-Infra code examples for parsing Terraform, verifying IAM with Z3, cloud cost budgets, network reachability, and release boundary checks."
 ---
 
+These examples use `qwed-infra` 0.4.0. Example 1 reads your Terraform files, and examples 2 to 5 each answer one question. Examples 6 to 9 turn an answer into evidence that another system can check.
+
+Each guard answers only the question you ask, and `VERIFIED` means that the answer is proven, not that it is safe. The [guards reference](/infra/guards) lists what each guard models and what it refuses.
+
 ## 1. Parsing Terraform
+
+`TerraformParser` reads the `.tf` files in one directory and returns plain dictionaries for the guards. It doesn't drop what it can't model: it lists those declarations in `unmodelled`, or raises `ParseError` when one of them may grant access.
 
 ```python
 from qwed_infra import TerraformParser
@@ -23,33 +30,46 @@ resources = parser.parse_directory("./terraform/prod")
 # }
 ```
 
+<Warning>
+With `python-hcl2` 8, `qwed-infra` 0.4.0 reads an `aws_iam_policy` only when the policy uses `jsonencode()` and no key is in quotes. It raises `ParseError` for a heredoc, a JSON string, or a quoted key such as `"aws:SourceIp"`. Install an earlier version next to it: `pip install "qwed-infra==0.4.0" "python-hcl2<8"`.
+</Warning>
+
 ## 2. IAM Policy Verification (Z3)
+
+`verify_access()` answers whether a policy allows one concrete request. Read two fields: `verified` says whether the guard could decide, and `allowed` is the decision. When `verified` is `False`, treat the request as denied and read `error` for the reason.
+
+`verify_least_privilege()` asks a different question. There, `allowed=True` is the bad answer: the policy grants full access.
 
 ```python
 from qwed_infra import IamGuard
 
-guard = IamGuard()
+iam = IamGuard()
 
-# policy comes from parsed Terraform resources (see Example 1)
-policy = resources["policies"][0]
+# policy comes from parsed Terraform resources (see Example 1).
+# The parser adds an "id", which is not part of the policy language,
+# so pass only the policy itself.
+parsed = resources["policies"][0]
+policy = {"Version": parsed["Version"], "Statement": parsed["Statement"]}
 
 # Context-aware access check
-result = guard.verify_access(
+access = iam.verify_access(
     policy,
     action="s3:GetObject",
     resource="arn:aws:s3:::bucket/*",
     context={"aws:SourceIp": "192.168.1.5"},
 )
-print(f"Allowed? {result.allowed}")   # True/False
-print(f"Verified? {result.verified}") # True/False
-print(f"Proof: {result.proof}")       # Z3 proof string
+print(f"Allowed? {access.allowed}")   # True/False
+print(f"Verified? {access.verified}") # True/False
+print(f"Proof: {access.proof}")       # Z3 proof string
 
 # Least-privilege check
-result = guard.verify_least_privilege(policy)
-print(f"Over-privileged? {result.allowed}")
+scope = iam.verify_least_privilege(policy)
+print(f"Over-privileged? {scope.allowed}")
 ```
 
 ## 3. Cloud Cost Budget Enforcement
+
+`verify_budget()` compares the estimated monthly cost with your budget before you deploy. Here one GPU instance takes the total far over the limit. An instance or volume type without a known price also blocks the result, so the estimate never leaves a resource out silently.
 
 ```python
 from qwed_infra import CostGuard
@@ -72,6 +92,8 @@ print(f"Reason: {result.reason}")
 
 ## 4. Network Reachability
 
+`verify_reachability()` looks for a route from the internet to a subnet, then checks the security groups on the port you name. This web server is meant to be public, so `reachable=True` is the answer you want. For a database subnet, the same answer is the problem to catch.
+
 ```python
 from qwed_infra import NetworkGuard
 
@@ -92,10 +114,12 @@ infra = {
 # Is port 80 accessible from the internet?
 res = net.verify_reachability(infra, "internet", "public-subnet", 80)
 print(f"Reachable? {res.reachable}")  # True
-print(f"Path: {res.path}")           # ['internet', 'igw-main', ...]
+print(f"Path: {res.path}")           # ['internet', 'public-subnet']
 ```
 
 ## 5. Release Boundary Verification
+
+`ArtifactBoundaryGuard` checks a Python package before you publish it. It looks for secrets, debug files and build settings that could ship more than you intend. Each finding names the file and the reason, so you can fix the package and run the check again.
 
 ```python
 from pathlib import Path
@@ -121,7 +145,7 @@ Every guard exposes a `to_diagnostic()` method that converts its native result i
 
 ```python
 # From IamGuard
-diag = IamGuard.to_diagnostic(result)  # returns InfraDiagnosticResult
+diag = IamGuard.to_diagnostic(access)  # the result from Example 2
 
 print(f"Status: {diag.status.value}")         # VERIFIED / UNVERIFIABLE / BLOCKED
 print(f"Agent: {diag.agent_message}")          # Layer 1
@@ -138,6 +162,8 @@ restored = InfraDiagnosticResult.from_dict(payload)
 ```
 
 ## 7. Working with Audit Traces
+
+An audit trace names the rule behind a decision, together with the inputs and the outcome. Guards build one for you. Build your own when you record a decision that your code makes. `trace_proof_ref()` returns a hash of the trace, so a later change to the stored record shows up as a different hash.
 
 ```python
 from qwed_infra.audit import (
@@ -218,12 +244,20 @@ For a `qwed-infra` guard's `to_verification_context()`, a `VERIFIED` result with
 
 ## 9. Consuming VC documents downstream
 
+The system that receives a document must check it before it acts. Check the structure first, then the decision, the proof reference and the attestation. If any of them fails, reject the document.
+
+A valid signature alone isn't enough, because a token for another document is also valid. Compare the token's hashes with this document's statement and evidence, and check that the statement is the one you expect for this operation.
+
 ```python
+import hashlib
+
 from qwed_infra.attestation import get_attestation_service
 from qwed_infra.verification_context import is_valid_document, resolve_document_proof_ref
 
 document = doc.to_dict()  # JSON-serializable dict
 token = attestation.token  # the attestation minted alongside the document
+# The claim this operation needs, from your own code, never from the document
+expected_statement = "Traffic from internet to public-subnet on port 80 is safe"
 
 if not is_valid_document(document):
     raise ValueError("Invalid VC document — reject")
@@ -244,9 +278,30 @@ if admission == "ADMIT":
     if not ok:
         raise PermissionError(f"Attestation verification failed: {error} — reject")
 
+    # The token must belong to THIS document, and the document to this operation
+    statement = document["object"]["formal_statement"]
+    payload = document["context"]["evidence"]["payload"]
+    qwed = claims["qwed"]
+    query_hash = "sha256:" + hashlib.sha256(statement.encode("utf-8")).hexdigest()
+    if (
+        statement != expected_statement
+        or qwed["result"]["status"] != "VERIFIED"
+        or qwed["query_hash"] != query_hash
+        or qwed["proof_hash"] != payload["diagnostic_proof_ref"]
+    ):
+        raise PermissionError("Attestation is for another claim — reject")
+
     # ... proceed with the gated operation ...
 else:
     raise PermissionError(f"Verification denied ({document['verdict']}) — reject")
 ```
 
+The token signs the statement and the diagnostic proof reference. It doesn't sign the other fields of the document, such as `developer_fields`, so don't base a decision on those alone. The service checks tokens with the key of its own process, so run this check in the process that created the attestation.
+
 VC evidence can contain sensitive infrastructure, policy, or cost data. Apply your own access control, redaction, and retention rules when storing or forwarding documents.
+
+## Next steps
+
+- [Guards reference](/infra/guards): what each guard models, its limits and its result states.
+- [Troubleshooting](/infra/troubleshooting): common errors and how to fix them.
+- [Attestations](/advanced/attestations): how QWED signs a result and how to verify one.

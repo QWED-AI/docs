@@ -1,7 +1,7 @@
 ---
 sidebar_position: 2
 title: "API endpoints"
-description: "Complete QWED API endpoint reference covering health checks, verification, batch operations, agent endpoints, observability, and admin routes."
+description: "QWED API reference for the health, verification, batch, Verification Context and attestation endpoints, with requests, responses and errors."
 ---
 
 ## Base URL
@@ -93,10 +93,15 @@ The server also bounds slow work so one request can't stall the API for other ca
 
 | Status | Detail | Cause |
 |--------|--------|-------|
+| `400` | `The JSON text names a key twice in one object.` | From v17.0.1. An object in the body has the same key more than once. The server used to read the last one |
+| `400` | `The JSON text is nested too deeply to read.` | From v17.0.1. The body holds more than 256 arrays and objects inside one another |
+| `400` | `'<field>' must be text` | From v17.0.2. The statement to verify is a number, boolean, list or object instead of a string |
 | `408` | `Request body not received in time.` | The client didn't finish sending the body within the read deadline (10 seconds for JSON routes, 30 seconds for uploads) |
 | `413` | `Request body exceeds the <N> byte limit for this endpoint.` | The body is larger than the route's cap |
 | `503` | `Server busy — retry shortly.` | Too many JSON requests are in flight on this server process |
 | `503` | `Upload capacity reached — retry shortly.` | Too many `/verify/stats` or `/verify/image` uploads are in flight on this server process |
+
+The two JSON `400` checks run before the API key check, on every route that reads a JSON body. They fix [GHSA-w56v-wqrj-8rxc](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-w56v-wqrj-8rxc).
 
 Treat `503` responses from these limits as retryable. Back off and resend the request.
 
@@ -221,17 +226,14 @@ Verify mathematical expressions or equations using SymPy symbolic computation.
 
 ```json
 {
-  "expression": "x**2 + 2*x + 1 = (x+1)**2",
-  "context": {
-    "domain": "real"
-  }
+  "expression": "x**2 + 2*x + 1 = (x+1)**2"
 }
 ```
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `expression` | string | Yes | Mathematical expression or equation. Use `=` for equations. An expression without `=` states no claim, so it is not verified |
-| `context` | object | No | Optional context (e.g., `{"domain": "real"}` to restrict to real numbers) |
+| `context` | object | No | For an expression without `=`, `{"domain": "real"}` restricts the value to real numbers. From v17.0.1, the endpoint returns `400` for any other key or value, and for any context key sent with an expression that has `=`. See [Maths context](/engines/math#maths-context) |
 
 **Response (equation):**
 
@@ -546,7 +548,7 @@ Validate SQL queries against a provided schema. Returns the unified [`Diagnostic
 |-----------|------|----------|-------------|
 | `query` | string | Yes | SQL query to validate |
 | `schema_ddl` | string | Yes | DDL schema definition (e.g., `CREATE TABLE` statements) |
-| `dialect` | string | No | SQL dialect (default: `sqlite`) |
+| `dialect` | string | No | The dialect your database speaks, such as `sqlite`, `postgres` or `mysql`. The verdict holds for this dialect only. Without it, the server verifies the query as SQLite, and from v17.0.1 the answer has a `warnings` entry with the code `sql.dialect_omitted`. From v17.0.1, the endpoint returns `400` for a `dialect` that is `null`, empty, not a string or not a known dialect's name. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect) |
 
 **Response (safe query):**
 
@@ -557,7 +559,8 @@ Validate SQL queries against a provided schema. Returns the unified [`Diagnostic
   "developer_fields": {
     "constraint_id": "sql_verifier.sql_valid",
     "is_valid": true,
-    "malicious_classification": false
+    "malicious_classification": false,
+    "dialect": "sqlite"
   },
   "proof_ref": "sha256:...",
   "is_authoritative": true,
@@ -591,19 +594,38 @@ Verify a factual claim against a provided context.
 
 **Response:**
 
+The response is a [`DiagnosticResult`](/advanced/diagnostics), flattened with its developer fields:
+
 ```json
 {
-  "verdict": "SUPPORTED",
-  "confidence": 0.98,
-  "reasoning": "The context explicitly states that the capital of France is Paris"
+  "status": "UNVERIFIABLE",
+  "agent_message": "Fact claim supported by heuristic analysis — not a deterministic proof",
+  "constraint_id": "fact_verifier.heuristic_supported",
+  "deterministic_verdict": "SUPPORTED",
+  "deterministic_confidence": 0.912,
+  "evidence": "Keywords matched: france, capital, paris",
+  "citations": [
+    {"sentence": "Its capital is Paris.", "relevance_score": 0.667, "support_type": "supports"}
+  ],
+  "scores": {
+    "semantic_similarity": 0.707,
+    "keyword_overlap": 1.0,
+    "entity_match": 1.0,
+    "negation_conflict": 0.0
+  },
+  "proof_ref": null,
+  "is_authoritative": false,
+  "developer_fields": { "...": "the fields above, with methods_used and advisory_checks" }
 }
 ```
 
-| Verdict | Meaning |
-|---------|---------|
-| `SUPPORTED` | Claim is supported by the context |
-| `REFUTED` | Claim contradicts the context |
-| `INCONCLUSIVE` | Not enough evidence in the context |
+`deterministic_verdict` comes from text similarity, so it is a signal for review and not a proof. `SUPPORTED` in this example has the status `UNVERIFIABLE` and no `proof_ref`. Don't act on it as a verified fact. See the [Fact engine](/engines/fact).
+
+| `deterministic_verdict` | Meaning | `status` |
+|-------------------------|---------|----------|
+| `SUPPORTED` | The context looks like it supports the claim | `UNVERIFIABLE` |
+| `REFUTED` | The context looks like it contradicts the claim | `BLOCKED` |
+| `NEUTRAL`, `INSUFFICIENT_EVIDENCE` | The context doesn't settle the claim | `UNVERIFIABLE` |
 
 When you name a `provider` and the deterministic checks are not confident enough, QWED asks the model for an advisory. It first screens the claim and the context for prompt-injection phrases and refuses either one over 10,000 characters. A refused claim or context returns `BLOCKED` with `constraint_id: "security.input_refused"`, and no model is called. With no model configured for the provider, or a provider QWED does not know, the request returns `UNVERIFIABLE` with `constraint_id: "translation.no_provider"`. Both results keep the deterministic fields in `developer_fields`. See [Prompt-injection screening](/engines/fact#prompt-injection-screening) and [Causes that stop a verification](#causes-that-stop-a-verification). Before this change they were `BLOCKED` with `fact_verifier.translation_refused` and `fact_verifier.provider_config_error`.
 
@@ -1049,7 +1071,7 @@ Verify multiple items in a single request. Processes all items concurrently and 
 | `items` | array | Yes | Array of verification items (max 100) |
 | `items[].query` | string | Yes | The claim to verify |
 | `items[].type` | string | No | Verification type: `natural_language`, `logic`, `math`, `code`, `fact`, `sql` (default: `natural_language`) |
-| `items[].params` | object | No | Additional parameters for the verification |
+| `items[].params` | object | No | Additional parameters for the verification. A maths item takes `params.context`, read as `POST /verify/math` reads `context`. From v17.0.1, a maths item fails when the engine doesn't apply its context, or when `params` is not an object or `null` |
 
 **Response:**
 
@@ -1072,7 +1094,7 @@ Math, logic, and natural-language items return the [`DiagnosticResult`](/advance
 
 QWED stores each code, natural-language, logic, math and SQL item's admission in its audit row, so `/audit/logs` shows it. Rows written before this change keep `admission: null`.
 
-A SQL item must include `params.schema_ddl`. An item without it is marked `failed` with the error `Missing 'schema_ddl'`, the same message `POST /verify/sql` returns, and carries no admission.
+A SQL item must include `params.schema_ddl`. An item without it is marked `failed` with the error `Missing 'schema_ddl'`, the same message `POST /verify/sql` returns, and carries no admission. A SQL item takes its dialect in `params.dialect`. From v17.0.1, an item whose `dialect` is not a known dialect's name fails the same way, and an item without one is verified as SQLite with the `sql.dialect_omitted` warning.
 
 <Warning>
 **Breaking change.** Batch logic items no longer report `SAT` or `UNSAT` as `result.status`. Gate on `result.admission`, as for other items. From v10.0.0 it is always `BLOCKED` for a logic item, so a `VERIFIED` logic item with a `proof_ref` is not admitted. Read the solver's raw status from `result.developer_fields.status` if you need it.
@@ -1252,6 +1274,8 @@ Get the status and results of a batch verification job. Use this to poll results
 }
 ```
 
+From v17.0.3, a poll shows an item's verdict only once QWED has written the item's audit row. Until then the item has `"status": "pending"`, `"result": null`, `"error": null` and `"latency_ms": 0.0`, and the job's `completed_items` and `failed_items` don't count it yet. From v8.0.0 to v17.0.2, a poll could show an item's verdict while QWED was still writing its audit row.
+
 | Status | Description |
 |--------|-------------|
 | 403 | Access denied — job belongs to a different organization |
@@ -1401,323 +1425,6 @@ A `proof_ref` is an unkeyed commitment: anyone can compute one for a document th
 
 ---
 
-## Agent endpoints
-
-### POST /agents/register
-
-Register a new AI agent with QWED for verified agentic workflows.
-
-**Request:**
-
-```json
-{
-  "name": "FinanceBot",
-  "agent_type": "semi_autonomous",
-  "description": "Financial analysis agent",
-  "permissions": ["math", "logic", "code"],
-  "max_cost_per_day": 50.0
-}
-```
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `name` | string | Yes | — | Agent display name |
-| `agent_type` | string | No | `autonomous` | `autonomous`, `semi_autonomous`, or `assistant` |
-| `description` | string | No | — | Agent description |
-| `permissions` | array | No | `[]` | Allowed verification engine names (e.g., `math`, `logic`, `code`) |
-| `max_cost_per_day` | float | No | `100.0` | Daily budget cap in USD |
-
-**Agent types:**
-
-| Type | Description |
-|------|-------------|
-| `autonomous` | Fully autonomous agent (AutoGPT-style) |
-| `semi_autonomous` | Requires approval for critical actions |
-| `assistant` | Human-in-the-loop |
-
-**Response:**
-
-```json
-{
-  "agent_id": 42,
-  "agent_token": "qwed_agent_...",
-  "name": "FinanceBot",
-  "type": "semi_autonomous",
-  "status": "active",
-  "max_cost_per_day": 50.0,
-  "message": "Agent registered successfully. Store the agent_token securely."
-}
-```
-
-<Warning>Store the `agent_token` immediately. QWED stores only a keyed digest of the token, so it can't be retrieved again. If you lose it, re-issue it with [`POST /agents/{agent_id}/token/reissue`](#post-%2Fagents%2F%2Ftoken%2Freissue).</Warning>
-
----
-
-### GET /agents
-
-List the agents of your organization, oldest first. Use it to find an agent's ID, check its status, or see when it last authenticated, for example before reading its [activity](#get-%2Fagents%2F%2Factivity).
-
-Owners and admins can call this endpoint with an API key or a signed-in session. When you send both, QWED uses the API key.
-
-**Headers (one of):**
-
-```text
-X-API-Key: <api_key>
-Authorization: Bearer <jwt_token>
-```
-
-```bash
-curl --fail-with-body http://localhost:8000/agents \
-  -H "X-API-Key: $QWED_API_KEY"
-```
-
-**Response:**
-
-```json
-[
-  {
-    "id": 42,
-    "name": "FinanceBot",
-    "type": "semi_autonomous",
-    "status": "active",
-    "created_at": "2026-10-20T09:15:00Z",
-    "last_active": "2026-10-28T12:00:00Z"
-  },
-  {
-    "id": 43,
-    "name": "ReportBot",
-    "type": "assistant",
-    "status": "suspended",
-    "created_at": "2026-10-21T14:30:00Z",
-    "last_active": null
-  }
-]
-```
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | integer | Agent ID |
-| `name` | string | Agent display name |
-| `type` | string | The type given at registration (default `autonomous`) |
-| `status` | string | `active`, `suspended`, or `deactivated`. QWED lists agents in every status. |
-| `created_at` | string | When the agent was registered, in ISO 8601 with its UTC offset |
-| `last_active` | string \| null | When the agent last authenticated with its token, in ISO 8601 with its UTC offset. `null` until the agent first authenticates. |
-
-The response never includes the agent token or its digest. QWED shows the token only once, at registration or [re-issue](#post-%2Fagents%2F%2Ftoken%2Freissue).
-
-| Status | Description |
-|--------|-------------|
-| 401 | No API key or bearer token, or an invalid or expired bearer token |
-| 403 | An invalid, revoked, or expired API key; the caller is a `member` or `viewer`; or the user, organization, or key is inactive |
-
----
-
-### POST /agents/{agent_id}/token/reissue
-
-Issue a new token for an agent. The previous token stops working immediately. Use this to replace a lost token, or a token whose plain text might remain in a database backup from before QWED began storing agent tokens as digests.
-
-Authenticate with your API key in the `X-API-Key` header. The key's owner must hold the `member`, `admin`, or `owner` role, and the agent must belong to the key's organization.
-
-```bash
-curl --fail-with-body -X POST http://localhost:8000/agents/42/token/reissue \
-  -H "X-API-Key: qwed_live_..."
-```
-
-**Response:**
-
-```json
-{
-  "agent_id": 42,
-  "agent_token": "qwed_agent_...",
-  "message": "Agent token re-issued. Store it securely; the previous token no longer works."
-}
-```
-
-| Status | Meaning |
-|--------|---------|
-| `403` | The API key isn't live, or the key owner's role is below `member` |
-| `404` | No agent with this ID exists in your organization, including an agent in another organization |
-
-<Warning>The new `agent_token` is shown only once. Store it securely.</Warning>
-
----
-
-### POST /agents/{agent_id}/verify
-
-<Info>Updated in v5.0.0</Info>
-
-Verify a claim using an agent token. Creates an auditable record tied to the agent. Security checks are enforced server-side — exfiltration detection always runs, and MCP poisoning detection runs automatically when a `tool_schema` is provided.
-
-<Warning>**Breaking change (v5.0.0):** The `security_checks` request field has been removed. Security checks are now mandatory and enforced server-side. You no longer need to (or can) opt in to exfiltration or MCP poison checks.</Warning>
-
-<Warning>**Breaking change (v5.0.0):** The `context` field with `conversation_id` and `step_number` is now required for all agent action verification requests. Requests without these fields are rejected with error code `QWED-AGENT-CTX-001`. See [conversation controls](/advanced/agent-verification#conversation-controls) for details.</Warning>
-
-**Request:**
-
-```json
-{
-  "query": "What is 15% of 200?",
-  "provider": "openai",
-  "context": {
-    "conversation_id": "conv_abc123",
-    "step_number": 1,
-    "pre_action_state_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "state_source": "db_snapshot"
-  },
-  "tool_schema": {
-    "name": "fetch_report",
-    "description": "Fetch quarterly report data"
-  }
-}
-```
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `query` | string | Yes | The claim to verify |
-| `provider` | string | No | LLM provider preference |
-| `context` | object | Yes | Action context — see below |
-| `context.conversation_id` | string | Yes | Unique identifier for the conversation/session |
-| `context.step_number` | integer | Yes | Monotonically increasing step counter (>= 1) |
-| `context.pre_action_state_hash` | string | Conditional | SHA-256 hex digest (64 lowercase hex characters) of the world state before the action. Must be provided together with `state_source`. Enables [LOOP-004](/specs/agent#9-4-progress-aware-doom-loop-detection-loop-004) detection |
-| `context.state_source` | string | Conditional | Declares how `pre_action_state_hash` was derived. One of: `file_tree`, `db_snapshot`, `conversation_digest`, `git_tree`, `custom`. Must be provided together with `pre_action_state_hash` |
-| `tool_schema` | object | No | MCP tool definition to scan. When provided, `MCPPoisonGuard` runs automatically |
-
-**Headers:**
-
-```text
-X-Agent-Token: qwed_agent_...
-```
-
-**Security behavior:**
-
-- **Exfiltration check:** Always runs on every agent verification request. If the query payload is flagged, the request is rejected with a `403`.
-- **MCP poison check:** Runs automatically when `tool_schema` is present. If the tool definition is flagged, the request is rejected with a `403`.
-
-**Response:**
-
-The route returns the enforced result with its `admission`, in the shape `POST /verify/natural_language` returns: the `DiagnosticResult` fields, with the engine's `developer_fields` also copied to the top level. QWED signs a `VERIFIED` result and enforces the attestation as mandatory. If the attestation cannot be issued or does not match, the result is `BLOCKED`, with `verdict_status` and `verdict_proof_ref` kept beside the block (see [Attestation enforcement](#attestation-enforcement)). The agent activity log records the same response. A request stopped before the engine decides it, such as one with no model configured or a refused query, carries its cause in `constraint_id`, as on `POST /verify/natural_language` (see [Causes that stop a verification](#causes-that-stop-a-verification)).
-
-```json
-{
-  "status": "VERIFIED",
-  "agent_message": "Expression verified successfully",
-  "developer_fields": {
-    "status": "VERIFIED",
-    "calculated_value": 30.0,
-    "translated_expression": "0.15 * 200",
-    "verification_scope": "translated_expression_only",
-    "query_semantics_verified": false
-  },
-  "proof_ref": "sha256:7a3d…",
-  "is_authoritative": true,
-  "calculated_value": 30.0,
-  "translated_expression": "0.15 * 200",
-  "verification_scope": "translated_expression_only",
-  "query_semantics_verified": false,
-  "admission": "BLOCKED"
-}
-```
-
-Gate on `admission`, not `status`. A natural-language verdict covers the expression the query was translated into, so `admission` is `BLOCKED` unless the query semantics were verified.
-
-<Warning>**Breaking change:** This route used to return the control plane's raw response, which could still say `VERIFIED` after enforcement had blocked the result. Callers that read `translation`, `final_answer`, or `trust_boundary` from this route must move to `status`, `proof_ref`, and `admission`.</Warning>
-
-**Error responses:**
-
-| Status | Description |
-|--------|-------------|
-| 401 | Invalid agent token |
-| 403 | Agent budget exceeded or request blocked by security checks |
-| 500 | Internal agent verification error, or `audit persistence failed` |
-
-**Audit trail:** Before QWED logs the agent activity and returns, it appends the same signed, hash-chained audit row that `POST /verify/natural_language` writes, with domain `NATURAL_LANGUAGE`, plus the `agent_id`. If that append fails, the request returns `500` with `audit persistence failed` and no agent activity is logged.
-
----
-
-### POST /agents/{agent_id}/tools/{tool_name}
-
-Submit an agent tool call for risk evaluation before execution. Unknown tools (not on the safe or dangerous operations list) are denied by default, regardless of risk score. See [tool approval policy](/advanced/agent-verification#tool-approval-policy) for details.
-
-**Request:**
-
-```json
-{
-  "tool_params": {
-    "query": "SELECT * FROM users",
-    "dialect": "postgresql"
-  }
-}
-```
-
-**Possible outcomes:**
-
-| Outcome | When |
-|---------|------|
-| Approved | Tool is on the safe operations list |
-| Blocked (manual approval required) | Tool is on the dangerous operations list |
-| Blocked (default-deny) | Tool is not on either list |
-
----
-
-### GET /agents/{agent_id}/activity
-
-Retrieve the activity log for a specific agent, newest first. Entries with the same timestamp are ordered by ID, newest first. Activity entries are not signed or hash-chained. The signed record of each agent verification is its row in the organization's audit log (see [`GET /audit/logs`](/api/authentication#get-%2Faudit%2Flogs)).
-
-An agent can read its own activity with its token. An owner or admin can read the activity of any agent in their organization with an API key or a signed-in session.
-
-**Headers (one of):**
-
-```text
-X-Agent-Token: qwed_agent_...
-X-API-Key: <api_key>
-Authorization: Bearer <jwt_token>
-```
-
-When you send `X-Agent-Token`, the token alone decides access. It must be the active agent's own token, or QWED returns `401`, even if you also send an owner's API key or session. Without `X-Agent-Token`, QWED checks the API key or session for the `owner` or `admin` role.
-
-```bash
-curl --fail-with-body "http://localhost:8000/agents/42/activity?limit=50" \
-  -H "X-API-Key: $QWED_API_KEY"
-```
-
-**Query params:**
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `limit` | integer | `20` | Maximum number of activity records to return, from `1` to `200` |
-
-**Response:**
-
-```json
-{
-  "agent_id": 42,
-  "agent_name": "FinanceBot",
-  "total_activities": 5,
-  "current_cost_today": 0.05,
-  "max_cost_per_day": 50.0,
-  "activities": [
-    {
-      "type": "verification_request",
-      "description": "Query: What is 15% of 200?",
-      "status": "success",
-      "cost": 0.01,
-      "timestamp": "2026-03-20T12:00:00+00:00"
-    }
-  ]
-}
-```
-
-Each `timestamp` is ISO 8601 with its UTC offset.
-
-| Status | Description |
-|--------|-------------|
-| 401 | `X-Agent-Token` is invalid or belongs to another agent; no credential was sent; or, without an agent token, an invalid or expired bearer token |
-| 403 | Without an agent token: an invalid, revoked, or expired API key; the caller is a `member` or `viewer`; or the user, organization, or key is inactive |
-| 404 | Without an agent token: no agent with this ID exists in your organization, including an agent in another organization or an ID out of range |
-| 422 | `limit` is outside `1` to `200` |
-
----
-
 ## Attestation endpoints
 
 ### GET /.well-known/jwks.json
@@ -1728,479 +1435,6 @@ The public keys that verify the attestations the server signs (ES256). No authen
 curl -sS -f http://localhost:8000/.well-known/jwks.json
 ```
 
----
+## Agent, admin and webhook endpoints
 
-## Observability endpoints
-
-### GET /metrics
-
-Returns global system metrics and per-tenant breakdowns. This is a cross-tenant, platform-operator capability: the caller must be a user ID listed in `QWED_METRICS_OPERATOR_USER_IDS` (comma-separated, fail-closed when unset). Organization roles (`owner` / `admin`) do **not** grant access — they are scoped to a single organization.
-
-**Headers (one of):**
-
-```text
-Authorization: Bearer <jwt_token>
-X-API-Key: <api_key>
-```
-
-An API key resolves through its owning user, so the key must belong to an active user on the allowlist. Expired or revoked keys are not usable credentials; if a request carries both an API key and a JWT, the JWT can still authorize the read.
-
-**Response:**
-
-```json
-{
-  "global": { "total_requests": 1250, "avg_latency_ms": 82.3 },
-  "tenants": { "1": { "requests": 500 }, "2": { "requests": 750 } }
-}
-```
-
-| Status | Description |
-|--------|-------------|
-| 401 | No usable authentication provided (no credentials, or only an expired API key) |
-| 403 | Authenticated, but the user is not in `QWED_METRICS_OPERATOR_USER_IDS` |
-
-### GET /metrics/{organization_id}
-
-Returns metrics scoped to a specific organization. Tenants can only view their own metrics.
-
-| Status | Description |
-|--------|-------------|
-| 403 | You can only view metrics for your own organization |
-
-### GET /metrics/prometheus
-
-Returns metrics in Prometheus text format for scraping by monitoring infrastructure. Requires the same platform-operator authentication as `GET /metrics`.
-
-**Headers (one of):**
-
-```text
-Authorization: Bearer <jwt_token>
-X-API-Key: <api_key>
-```
-
-| Status | Description |
-|--------|-------------|
-| 401 | No usable authentication provided (no credentials, or only an expired API key) |
-| 403 | Authenticated, but the user is not in `QWED_METRICS_OPERATOR_USER_IDS` |
-
-### GET /logs
-
-Returns verification logs for the authenticated tenant, ordered by most recent first.
-
-**Query params:**
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `limit` | integer | `10` | Maximum number of logs to return |
-
-**Response:**
-
-```json
-{
-  "organization_id": 1,
-  "organization_name": "Acme Corp",
-  "total_logs": 3,
-  "logs": [
-    {
-      "id": 42,
-      "query": "2+2=4",
-      "is_verified": true,
-      "domain": "MATH",
-      "timestamp": "2026-03-20T12:00:00Z"
-    }
-  ]
-}
-```
-
----
-
-## Admin endpoints
-
-<Info>New in v4.0.0</Info>
-
-Admin endpoints authenticate your API key with the `X-API-Key` header, or a [signed-in session](#session-sign-in-for-admin-endpoints), then authorize the request by the role of the user who owns the key or holds the session. Every admin endpoint acts only on your own organization, which is the organization the API key belongs to.
-
-Before QWED checks the role, the request must meet all of these conditions. Otherwise QWED returns `403 Forbidden`:
-
-- The API key is active, not revoked, and not expired.
-- The key's owning user is active and belongs to the key's organization.
-- The organization is active.
-
-| Endpoint | Allowed roles | Another organization's ID |
-|----------|---------------|---------------------------|
-| `GET /admin/compliance/export/csv` | `owner`, `admin` | `403 Forbidden` |
-| `GET /admin/compliance/verify/{log_id}` | `owner`, `admin` | `404 Not Found` |
-| `GET /admin/compliance/verify-trail` | `owner`, `admin` | Not applicable (always your organization) |
-| `GET /admin/compliance/report/soc2/{org_id}` | `owner`, `admin` | `403 Forbidden` |
-| `GET /admin/security/threats/{org_id}` | `owner`, `admin` | `403 Forbidden` |
-| `GET /admin/security/events` | `owner`, `admin` | Not applicable (own organization only) |
-| `POST /admin/keys/rotate` | `owner`, `admin`, `member` | `404 Not Found` |
-
-A caller whose role isn't allowed gets `403 Forbidden` with `"Insufficient permissions for this operation"`. A request with neither an API key nor a bearer token returns `401 Unauthorized`. An invalid, revoked, or expired API key returns `403 Forbidden`; for a bearer token, see [Session sign-in for admin endpoints](#session-sign-in-for-admin-endpoints).
-
-The JWT-authenticated `/auth/api-keys` and `/audit` routes use the same role ranking. See [Roles on API-key and audit routes](/api/authentication#roles-on-api-key-and-audit-routes).
-
-### Session sign-in for admin endpoints
-
-The four `/admin/compliance/*` endpoints, `GET /admin/security/threats/{org_id}`, `GET /admin/security/events`, and `POST /admin/keys/rotate` also accept a signed-in session. A dashboard user doesn't need to paste an API key into the browser. Send the `access_token` from [`POST /auth/signin`](/api/authentication) as a bearer token:
-
-```text
-Authorization: Bearer <jwt_token>
-```
-
-- The token must be valid and its user must exist. Otherwise QWED returns `401 Unauthorized`.
-- The user must be active, belong to an active organization, and hold a role the endpoint allows (see the table above). Otherwise QWED returns `403 Forbidden`.
-- If you send both `X-API-Key` and a bearer token, QWED uses the API key. If you send neither, QWED returns `401 Unauthorized`.
-- The session's organization is the signed-in user's organization. Organization scoping and role rules work the same as with an API key.
-
-```bash
-curl --fail-with-body -X POST -H "Authorization: Bearer eyJhbG..." \
-  "http://localhost:8000/admin/keys/rotate?key_id=42"
-```
-
-[`POST /agents/{agent_id}/token/reissue`](#post-%2Fagents%2F%2Ftoken%2Freissue) still accepts only an API key. A bearer token alone returns `401 Unauthorized`.
-
-<Note>
-Before this change, every admin endpoint returned `401 Unauthorized`, even for valid owner and admin keys. Admin endpoints now authorize by role and are scoped to the caller's organization.
-</Note>
-
-### GET /admin/compliance/export/csv
-
-Export your organization's audit trail for a period as a CSV file (`text/csv`). Use it to hand verification evidence to an auditor. [`GET /audit/export`](/api/authentication#get-%2Faudit%2Fexport) writes the same columns.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `organization_id` | integer (query) | Required | Must be your own organization ID |
-| `start` | datetime (query) | 30 days before `end` | Export rows at or after this time |
-| `end` | datetime (query) | Now | Export rows at or before this time |
-
-Pass `start` and `end` as ISO 8601 times. URL-encode a `+` in an offset as `%2B`; an unencoded `+` reads as a space and the time is refused. A time without a zone is read as UTC, and other offsets are converted. QWED applies the defaults first and then checks the period, so `start` after `end` returns `400 Bad Request` with `"start must not be after end"`. A `start` in the future with no `end` is also `400`, not an empty file.
-
-Passing another organization's ID returns `403 Forbidden` with `"Cannot access another organization's data"`.
-
-```bash
-curl --fail-with-body -D headers.txt -o audit.csv \
-  -H "X-API-Key: qwed_live_your_admin_key" \
-  "http://localhost:8000/admin/compliance/export/csv?organization_id=12&start=2026-10-01T00:00:00Z&end=2026-10-28T00:00:00Z"
-```
-
-#### CSV columns
-
-QWED writes rows newest first, ordered by timestamp and then by ID. Both CSV exports write these columns:
-
-| Column | Description |
-|--------|-------------|
-| `ID` | The audit log ID |
-| `Timestamp` | When the row was written, in ISO 8601 UTC |
-| `User ID` | The user who wrote the row |
-| `API Key ID` | The API key that authenticated the request |
-| `Verifier Version` | The QWED server version that wrote the row |
-| `Domain` | The row's domain, the same value as `engine_used` on [`GET /audit/logs`](/api/authentication#get-%2Faudit%2Flogs), for example `MATH`, `NATURAL_LANGUAGE`, `LOGIC`, or `CODE` |
-| `Query` | The stored query, in full |
-| `Verdict` | The stored verdict (`VERIFIED`, `UNVERIFIABLE`, or `BLOCKED`), as `verdict` on `/audit/logs` |
-| `Admission` | The stored admission decision, as `admission` on `/audit/logs` |
-| `Is Verified (legacy)` | `Yes` or `No`, from the row's `is_verified` flag. Each route sets this flag by its own rule. It is neither the verdict nor the admission |
-| `Result` | The stored result, in full |
-| `Latency (ms)` | The stored latency, as `latency_ms` on `/audit/logs`: whole milliseconds from the start of the HTTP request to when QWED began writing the audit row, before it waits for the append lock. Empty for rows written outside a request or before QWED recorded latency |
-| `Entry Hash` | The row's hash in the signed audit chain |
-| `HMAC Signature` | The row's full HMAC-SHA256 signature |
-| `Chain Status` | `Chained` when the row carries a hash, `Legacy` when it was written before the API used the hash chain |
-
-A value that QWED didn't record is an empty cell. QWED doesn't truncate any cell. `Chained` doesn't mean the row was verified. Use [`GET /admin/compliance/verify/{log_id}`](#get-%2Fadmin%2Fcompliance%2Fverify%2F) or [`GET /admin/compliance/verify-trail`](#get-%2Fadmin%2Fcompliance%2Fverify-trail) to verify rows.
-
-The query and result are caller-controlled. To stop spreadsheet software from running a cell as a formula, QWED prefixes an apostrophe (`'`) to any cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return, or a line feed. Strip that apostrophe if you compare a cell with the stored value.
-
-#### Row cap
-
-Each export holds at most the newest 1,000 rows in the period. When more rows matched, the response sets `X-Export-Truncated: true`, otherwise `false`. CORS exposes this header, so a browser client on another allowed origin can read it. To export older rows, request again with `end` set to the oldest `Timestamp` in the file, and skip rows whose `ID` you already have.
-
-### GET /admin/compliance/verify/{log_id}
-
-Cryptographically verify a specific audit log entry using HMAC-SHA256 and hash-chain validation.
-
-The entry must belong to your organization. QWED returns `404 Not Found` for a log ID in another organization, so the response doesn't reveal whether that entry exists.
-
-The response reports three independent checks: payload hash, HMAC signature (compared in constant time), and chain linkage to the prior entry within the same organization. Genesis entries must have a `null` `previous_hash`; non-genesis entries must link to a non-empty prior entry hash. Entries with malformed stored result payloads cause verification to fail closed with `SecurityError` instead of returning `"valid": true`.
-
-Hash matching accepts either the current canonical payload (which includes `raw_llm_output`) or the legacy canonical payload, so entries written before that field was covered remain verifiable after the upgrade.
-
-**Response:**
-
-```json
-{
-  "valid": true,
-  "legacy": false,
-  "checks": {
-    "hash_valid": true,
-    "signature_valid": true,
-    "chain_valid": true
-  },
-  "errors": [],
-  "log_id": 42,
-  "timestamp": "2026-03-20T12:00:00Z"
-}
-```
-
-**Legacy entries.** Rows written before the API used the hash chain have no hash or signature. For an unchained row with no chained row before it, the response sets `"legacy": true` and `"valid": false`, with all three checks `false`:
-
-```json
-{
-  "valid": false,
-  "legacy": true,
-  "checks": {
-    "hash_valid": false,
-    "signature_valid": false,
-    "chain_valid": false
-  },
-  "errors": ["Entry predates the audit chain (no hash or signature); it cannot be verified"],
-  "log_id": 7,
-  "timestamp": "2026-10-01T09:00:00+00:00"
-}
-```
-
-An unchained row after a chained row is not legacy. It fails verification. See [Legacy entries](/advanced/compliance#legacy-entries).
-
-<Note>
-`AuditLogger` requires `QWED_AUDIT_SECRET_KEY` to be set, and the server refuses to start without it. If the key is missing or persisted chain continuity cannot be loaded, initialization raises `SecurityError` and verification endpoints fail closed. Every `/verify/*` endpoint (one row per item for `/verify/batch`), the Verification Context routes, `POST /agents/{agent_id}/verify`, and `POST /audit/seed` write their audit row through the signed chain. If that write fails, the request returns `500` with `audit persistence failed`.
-</Note>
-
-### POST /audit/seed
-
-Write 10 sample audit rows for your organization through the signed hash chain. Use this only in development. Each row is marked `{"sample": true}` in its result and timestamped when written.
-
-The route is disabled by default. Set `QWED_ENABLE_AUDIT_SEED=1` on the server to enable it.
-
-| Status | Description |
-|--------|-------------|
-| 404 | Sample seeding is disabled (`QWED_ENABLE_AUDIT_SEED` is not `1`). No rows are written |
-| 500 | Audit persistence failed |
-
-### GET /admin/compliance/report/soc2/{org_id}
-
-Return a security activity summary for your organization over the last 90 days. `org_id` must be your own organization ID. Another organization's ID returns `403 Forbidden`.
-
-QWED computes every value from its own records. The response has `report_type` `"Security activity summary"`, `report_version` `"2.0"`, and a `disclaimer` stating that it is not a SOC 2 report or an auditor's attestation. The path keeps `soc2` for compatibility.
-
-- `metrics` counts verifications, security events (`security_events_by_type` groups them by recorded event type), active users, and active API keys.
-- `audit_trail` checks the signature and hash chain of every audit entry in the period. `status` is `VERIFIED` (with `evidence` and a `sha256:` `proof_ref`), `NO_ENTRIES`, or `NOT_VERIFIED`. The check fails closed: any failed or legacy entry, or a check that can't run (for example, `QWED_AUDIT_SECRET_KEY` unset), returns `NOT_VERIFIED`.
-
-```bash
-curl --fail-with-body -H "X-API-Key: qwed_live_your_key" \
-  "http://localhost:8000/admin/compliance/report/soc2/1"
-```
-
-`audit_trail.first_failed_entry_id` is the lowest entry ID that failed its signature or chain check, or `null` when none failed or the check couldn't run.
-
-See [Security activity summary](/advanced/compliance#1-security-activity-summary) for the full response and field reference.
-
-### GET /admin/compliance/verify-trail
-
-Check the signature and hash chain of every audit entry in your organization over a period. Use it to confirm the chain is intact up to a given entry, instead of calling `GET /admin/compliance/verify/{log_id}` once per entry. Owners and admins can call it with an API key or a signed-in session.
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `start` | ISO 8601 datetime (query, optional) | Start of the period. Omit for no lower bound. |
-| `end` | ISO 8601 datetime (query, optional) | End of the period. Omit for no upper bound. |
-
-With neither parameter, QWED checks the whole chain, and `scope` reads `"Signature and hash-chain check of every audit entry recorded for the organisation. It does not show that every request was recorded."` With `start`, `end`, or both, `scope` names the period, as in the example below. Only the text differs. The status, counts, and `proof_ref` are computed the same way. QWED reads a time without a zone as UTC and converts any other offset to UTC. A `start` later than `end` returns `400 Bad Request`.
-
-```bash
-curl --fail-with-body -H "Authorization: Bearer $QWED_SESSION_TOKEN" \
-  "http://localhost:8000/admin/compliance/verify-trail?start=2026-10-01T00:00:00Z"
-```
-
-**Response:**
-
-```json
-{
-  "organization_id": 1,
-  "start": "2026-10-01T00:00:00+00:00",
-  "end": null,
-  "status": "NOT_VERIFIED",
-  "proof_ref": null,
-  "evidence": null,
-  "scope": "Signature and hash-chain check of the audit entries recorded in the period. It does not show that every request was recorded.",
-  "total_entries": 240,
-  "verified_entries": 238,
-  "failed_entries": 2,
-  "legacy_entries": 0,
-  "first_failed_entry_id": 1187,
-  "errors": ["..."],
-  "total_errors": 2,
-  "errors_truncated": false
-}
-```
-
-The fields after `end` match `audit_trail` in the [security activity summary](/advanced/compliance#audit-trail-status). `status` is `VERIFIED` (with `evidence` and a `sha256:` `proof_ref`) only when the period has entries and all pass. `NO_ENTRIES` means the period has none. `NOT_VERIFIED` means any entry failed, any entry is a legacy entry, or the check couldn't run. `first_failed_entry_id` names the lowest entry ID that failed, or is `null`.
-
-### GET /admin/security/threats/{org_id}
-
-Returns a real-time threat summary for your organization, including blocked injection attempts and anomalous patterns. `org_id` must be your own organization ID. Another organization's ID returns `403 Forbidden`.
-
-Owners and admins can call this endpoint with an API key in the `X-API-Key` header or with a [signed-in session](#session-sign-in-for-admin-endpoints). The summary's `generated_at` is UTC with a `+00:00` offset.
-
-```bash
-curl --fail-with-body -H "Authorization: Bearer eyJhbG..." \
-  "http://localhost:8000/admin/security/threats/1"
-```
-
-### GET /admin/security/events
-
-List your organization's security events, such as a leaked API key that QWED revoked automatically. Use this to review individual events. `GET /admin/security/threats/{org_id}` returns only a summary.
-
-Owners and admins can call this endpoint with an API key in the `X-API-Key` header or with a signed-in session (`Authorization: Bearer <jwt>`). When you send both, QWED uses the API key. QWED returns only events from your own organization.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `limit` | integer | `50` | Maximum events, from 1 to 200 |
-| `before` | integer | — | Return only events older than this event ID. Pass the `next_before` value from the previous page |
-| `event_type` | string | — | Only events of this type, for example `SECRET_LEAK_AUTO_REVOKED` |
-
-```bash
-curl --fail-with-body -G -H "X-API-Key: qwed_live_your_key" \
-  --data-urlencode "limit=50" \
-  --data-urlencode "event_type=SECRET_LEAK_AUTO_REVOKED" \
-  "http://localhost:8000/admin/security/events"
-```
-
-**Response:**
-
-```json
-{
-  "total": 1,
-  "next_before": null,
-  "events": [
-    {
-      "id": "318",
-      "timestamp": "2026-10-22T09:14:03+00:00",
-      "event_type": "SECRET_LEAK_AUTO_REVOKED",
-      "severity": "high",
-      "security_layer": null,
-      "reason": "Public leak auto-revoked: source=github url=https://github.com/example/repo/blob/main/.env",
-      "query": "leaked key qwed_live_ab...",
-      "user_id": 12
-    }
-  ]
-}
-```
-
-Events come newest first, by timestamp and then ID, as on [`GET /audit/logs`](/api/authentication#paging-through-the-log). `next_before` is the last event's ID when the page is full, otherwise `null`. `total` is the number of events on this page. QWED replaces anything shaped like an API key (`qwed_live_…`, `qwed_test_…`) or agent token in `reason` and `query` with `[redacted credential]`.
-
-| Status | Meaning |
-|--------|---------|
-| 401 | No API key or bearer token |
-| 403 | Not an owner or admin, or an inactive user, organization, or key |
-| 404 | The `before` cursor is not an event in your organization, or is outside the SQL `BIGINT` range |
-
-### POST /admin/keys/rotate
-
-Rotate an API key and return the new secret once. Owners, admins, and members can call this endpoint with an API key in the `X-API-Key` header or with a [signed-in session](#session-sign-in-for-admin-endpoints). The same rules apply either way:
-
-- **Your own key:** any allowed role can rotate a key it owns.
-- **Another user's key:** only an `owner` or `admin` can rotate it, and only when the key's owner doesn't hold a higher role. An admin can't rotate an owner's key. A member can't rotate anyone else's key. These cases return `403 Forbidden`.
-- **Organization scope:** the key must belong to your organization. A key ID in another organization returns `404 Not Found`, without revealing that the key exists.
-- **Live keys only:** QWED treats a revoked or inactive key as absent and returns `404 Not Found`. You can't rotate a dead credential into a new working secret.
-- **Atomic:** QWED revokes the old key and mints the replacement in one transaction. Concurrent rotations of the same key produce exactly one replacement. The others return `404 Not Found`.
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `key_id` | integer (query) | ID of the key to rotate |
-
-```bash
-curl --fail-with-body -X POST -H "X-API-Key: qwed_live_your_key" \
-  "http://localhost:8000/admin/keys/rotate?key_id=42"
-```
-
-**Response:**
-
-```json
-{
-  "status": "rotated",
-  "old_key_id": 42,
-  "new_key_id": 57,
-  "new_key_preview": "qwed_live_ab...",
-  "new_key_secret": "qwed_live_..."
-}
-```
-
-Store `new_key_secret` immediately. QWED returns it only in this response.
-
----
-
-## Webhook endpoints
-
-### POST /webhooks/secret-scanning
-
-Receive signed secret-leak notifications from GitHub secret scanning (or any GitHub-compatible partner scanner). The endpoint is the intake side of the leaked-QWED-key revocation pipeline: authenticated reports of leaked tokens are handed to the revocation sink after signature verification succeeds.
-
-The endpoint is **intentionally unauthenticated** — it must be reachable by external scanners that have no QWED credentials. The ECDSA signature over the raw request body is the only credential; nothing in the payload is parsed, logged, or persisted until the signature is verified against GitHub's published public keys.
-
-**Request headers:**
-
-| Header | Required | Description |
-|--------|----------|-------------|
-| `Github-Public-Key-Identifier` | Yes | Key identifier (`key_identifier`) of the signing key from `https://api.github.com/meta/public_keys/secret_scanning` |
-| `Github-Public-Key-Signature` | Yes | Base64-encoded ASN.1/DER ECDSA-NIST-P256V1-SHA256 signature over the raw request body |
-
-**Request body:**
-
-A non-empty JSON array of match objects. Extra fields on each item are ignored so scanners can add informational fields over time.
-
-```json
-[
-  {
-    "token": "qwed_live_KEY",
-    "type": "qwed_live_api_key",
-    "url": "https://github.com/acme-corp/billing-api/blob/main/config.py",
-    "source": "commit"
-  }
-]
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `token` | string | Yes | The leaked token (1–512 characters). Never logged. |
-| `type` | string | Yes | Scanner-declared token type (1–128 characters) |
-| `url` | string | No | Location where the token was found (max 4096 characters) |
-| `source` | string | No | Scanner-declared source (max 64 characters). Defaults to `"unknown"` |
-
-**Envelope caps:**
-
-- Request body: 1 MiB. The stream is bounded incrementally — an over-cap body is rejected the moment the cap is exceeded and never fully buffered.
-- Matches per request: 500.
-- Signature header: 1024 characters before base64 decode.
-
-**Response (200):**
-
-```json
-{"received": 3}
-```
-
-A 200 acknowledges a **verified receipt**, not that downstream revocation has finished. Verified matches are handed to a background sink after the response is sent.
-
-**Background handling of verified matches:**
-
-- **Active key:** revoked immediately (`is_active=False`, `revoked_at` set). QWED writes a `SECRET_LEAK_AUTO_REVOKED` security event that carries only the `key_preview`, never the token.
-- **Owner email:** sent to the key's user, or to the organization's first active owner or admin as a fallback. SMTP has a 10-second timeout. A failed notification never rolls back the revocation.
-- **Already-revoked key or unknown token:** no revocation or owner notification. Redeliveries are idempotent and never send a second email. When false-positive feedback is enabled (next bullet), QWED still reports a label for the match — for an unknown token, `false_positive`.
-- **Test keys:** registered scanner patterns cover `qwed_live_` keys only, so `qwed_test_` keys are not reported. The revocation sink itself does not filter by prefix.
-- **False-positive feedback (opt-in):** when `QWED_LEAK_FEEDBACK_ENABLED=true`, QWED sends a `true_positive` or `false_positive` label per match to `QWED_LEAK_FEEDBACK_URL` after the revocation attempt. Items carry SHA-256 token hashes unless `QWED_LEAK_FEEDBACK_SEND_RAW=true` is set with an HTTPS URL.
-
-See [Automatic revocation of leaked keys](/advanced/security-hardening#automatic-revocation-of-leaked-keys) and [False-positive feedback reporter](/advanced/security-hardening#false-positive-feedback-reporter) for details.
-
-**Status codes:**
-
-| Status | Meaning |
-|--------|---------|
-| 200 | Signature verified; matches queued for background handling |
-| 400 | Malformed envelope (non-JSON body, wrong shape, or a match object failed validation) |
-| 401 | Missing `Github-Public-Key-Identifier` or `Github-Public-Key-Signature` header |
-| 403 | Signature invalid, forged, tampered, or signed by an unknown key against a fresh trust anchor |
-| 413 | Body exceeds 1 MiB or the batch exceeds 500 matches |
-| 503 | Signing-key service unavailable, or the key that signed the request cannot be resolved after a rotation retry — the scanner should redeliver |
-
-All signature-failure responses share a single generic detail (`"invalid webhook signature"`) so the failing verification step is not observable to the caller.
-
-<Note>
-Configure your scanner (or a GitHub partner-program registration) to POST to `https://<your-qwed-host>/webhooks/secret-scanning`. No API key or bearer token is provisioned on QWED's side — the signature over the raw body is the sole credential, and QWED fetches the public keys from GitHub on demand. See [Security hardening — Secret-scanning webhook intake](/advanced/security-hardening#6-secret-scanning-webhook-intake) for the trust model and operator configuration.
-</Note>
+The agent, observability, admin and webhook endpoints have their own page. See [Agent and admin endpoints](/api/admin-endpoints).

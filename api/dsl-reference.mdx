@@ -303,9 +303,14 @@ Satisfiable constraints with no claim are `UNVERIFIABLE` (`logic.satisfiable_not
 ### Python
 
 ```python
-from qwed import QWEDClient
+import os
 
-client = QWEDClient(api_key="qwed_your_key")
+from qwed_sdk import QWEDClient
+
+client = QWEDClient(
+    api_key=os.environ["QWED_API_KEY"],
+    base_url="http://localhost:8000",
+)
 
 # A question with its conditions and the claim to prove
 result = client.verify_logic("x is a multiple of 14. Is x a multiple of 7?")

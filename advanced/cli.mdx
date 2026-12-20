@@ -580,7 +580,7 @@ Work with [Verification Context](/specs/verification-context) documents from the
 | `--jwks-file PATH` | Read the keys from a JWKS file, to verify offline or against keys you pinned |
 | `--issuer DID` | From v15.0.0. The issuer the attestation must name: the server's `QWED_ISSUER_DID` where it sets one. Default: `did:qwed:node:local` |
 | `--no-require-attestation` | Skip the attestation check. Use it for a v1.0 document, such as one `qwed context from-diagnostic` builds locally |
-| `--at TIME` | In releases after v15.0.1. Check the attestation at this time instead of now, for a document kept with a record after its attestation has expired. Give Unix seconds (up to 15 digits, with up to nine decimal places) or an ISO 8601 time with its offset, such as `2026-12-10T08:00:00Z`. An ISO time with a fraction finer than microseconds, or any other value, is a usage error. The time can't be later than now, and the keys must still include the one that signed the document. Take the time from the record, never from the document. See [Check a stored token at the time of its record](/advanced/attestations#check-a-stored-token-at-the-time-of-its-record) |
+| `--at TIME` | From v16.0.0. Check the attestation at this time instead of now, for a document kept with a record after its attestation has expired. Give Unix seconds (up to 15 digits, with up to nine decimal places) or an ISO 8601 time with its offset, such as `2026-12-10T08:00:00Z`. An ISO time with a fraction finer than microseconds, or any other value, is a usage error. The time can't be later than now, and the keys must still include the one that signed the document. Take the time from the record, never from the document. See [Check a stored token at the time of its record](/advanced/attestations#check-a-stored-token-at-the-time-of-its-record) |
 
 Pass `--server` or `--jwks-file`, not both. From v15.0.0, `--server` refuses plain `http://` to a host other than `localhost` or a loopback address. Use `https://` or `--jwks-file` instead. The attestation errors are:
 
@@ -653,7 +653,7 @@ A malformed diagnostic file produces a `BLOCKED` document rather than a crash. A
 
 ### `qwed audit` - audit trail checkpoints
 
-In releases after v15.0.1. Save a signed [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) and later check that the trail still holds it. Removing the newest audit entries leaves a chain that still verifies; only a checkpoint you kept shows they are gone. Both commands print JSON and exit with code 1 on any failure.
+From v16.0.0. Save a signed [checkpoint of the audit trail](/advanced/compliance#checkpoints-of-the-audit-trail) and later check that the trail still holds it. Removing the newest audit entries leaves a chain that still verifies; only a checkpoint you kept shows they are gone. Both commands print JSON and exit with code 1 on any failure.
 
 #### `qwed audit checkpoint`
 
