@@ -107,7 +107,7 @@ print(analyst.verification_summary())
 
 From v18.0.0, `VerificationConfig(auto_correct=True)` emits a `DeprecationWarning` and has no effect. Nothing ever read it, so QWED never corrected an output.
 
-### Block output that QWED didn't verify
+### Block output that QWED did not verify
 
 From v18.0.0 ([GHSA-fw54-g3rr-hvhm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-fw54-g3rr-hvhm)), `VerificationConfig(block_on_failure=True)` makes `QWEDVerifiedAgent` a gate. QWED checks every output of the agent's tasks and of its own `kickoff`. An output that QWED didn't verify raises `QWEDVerificationBlocked` before it reaches the next task or a task callback. `verify_output()` raises the same way. Before v18.0.0, nothing read `block_on_failure`: the agent was a plain CrewAI agent, and `verify_output()` only recorded a failure.
 
@@ -115,9 +115,9 @@ From v18.0.0 ([GHSA-fw54-g3rr-hvhm](https://github.com/QWED-AI/qwed-verification
 from qwed_sdk.crewai import QWEDVerificationBlocked, QWEDVerifiedAgent, VerificationConfig
 
 analyst = QWEDVerifiedAgent(
-    role="Analyst",
-    goal="Accurate analysis",
-    backstory="...",
+    role="Financial analyst",
+    goal="Calculate loan and interest figures accurately",
+    backstory="You check every figure before you report it.",
     verification_config=VerificationConfig(block_on_failure=True),
 )
 

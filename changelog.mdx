@@ -52,8 +52,8 @@ See [Server address](/sdks/python#server-address).
 
 The callback and the CrewAI `QWEDVerifiedAgent` took `block_on_failure`, stored it and never read it, from v2.0.0 to v17.0.3. With it set, an output that QWED refused still reached the caller. From v18.0.0, both are gates: an output that QWED didn't verify raises `QWEDVerificationBlocked`.
 
-- **LangChain:** an output passes only when it had a check and QWED verified every check. Streaming from a model and a call of a tool that isn't a QWED tool are refused. See [Block output that QWED didn't verify](/integrations/langchain#block-output-that-qwed-didnt-verify).
-- **CrewAI:** QWED checks every output of the agent's tasks and of its `kickoff`. The agent may use only the QWED tools, and streaming, step callbacks and memory are refused. See [Block output that QWED didn't verify](/integrations/crewai#block-output-that-qwed-didnt-verify).
+- **LangChain:** an output passes only when it had a check and QWED verified every check. Streaming from a model and a call of a tool that isn't a QWED tool are refused. See [Block output that QWED did not verify](/integrations/langchain#block-output-that-qwed-did-not-verify).
+- **CrewAI:** QWED checks every output of the agent's tasks and of its `kickoff`. The agent may use only the QWED tools, and streaming, step callbacks and memory are refused. See [Block output that QWED did not verify](/integrations/crewai#block-output-that-qwed-did-not-verify).
 
 <Warning>
 **`auto_correct` no longer replaces the output.** Before: `QWEDVerifiedChain(auto_correct=True).run()` replaced an output QWED did not verify with the result's `corrected` text when the result had one, and QWED had not verified that text either. After: `auto_correct=True` emits a `DeprecationWarning` and has no effect. Remove the argument.
