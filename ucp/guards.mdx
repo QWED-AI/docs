@@ -19,7 +19,7 @@ In releases after v0.6.1, qwed-ucp reads a checkout the way the UCP checkout spe
 
 | Option | Python | Express | GitHub Action input | Values | Default |
 |--------|--------|---------|---------------------|--------|---------|
-| Amount format | `amount_format` | `amountFormat` | `amount-format` | `minor`, `decimal` | `minor` |
+| Amount format | `amount_format` | `amountFormat` | `amount-format` | `minor`, `decimal` (deprecated) | `minor` |
 | UCP version | `spec_version` | `specVersion` | `spec-version` | `2026-08-25`, `2026-04-08` | `2026-08-25` |
 | Rounding | `rounding_mode` | `roundingMode` | `rounding-mode` | `half_up`, `half_even`, `down`, `up` | `half_up` |
 
@@ -27,7 +27,7 @@ In releases after v0.6.1, qwed-ucp reads a checkout the way the UCP checkout spe
 from qwed_ucp import ReadingContext, UCPVerifier
 
 verifier = UCPVerifier(rounding_mode="half_even")           # minor units, UCP 2026-08-25
-legacy = UCPVerifier(amount_format="decimal")               # the format of v0.6.1
+legacy = UCPVerifier(amount_format="decimal")               # the format of v0.6.1 (deprecated)
 same = UCPVerifier(context=ReadingContext(spec_version="2026-04-08"))
 ```
 
@@ -57,9 +57,13 @@ In the minor format (the default), the guards apply these rules:
 - An integer amount whose nearest float is ±1e65 or beyond is `FAILED`, because Express reads a JSON integer as a float. `10**65 - 1` rounds to `1e+65` and is refused too, while `10**64` is still read. v0.6.1 read integer amounts of any size.
 - A line item quantity above 9007199254740991 (2^53 − 1) is `FAILED` with `quantity must be positive integer`, as in the minor format. `LineItemsGuard.verify_item` refuses an `int`, `float` or `Decimal` quantity above it with `quantity <n> is larger than 9007199254740991`. v0.6.1 read these quantities.
 
-A `Decimal` amount passed from Python is not held to the length and exponent bounds. The qwed-ucp README says the decimal format is to be deprecated in 0.8.0 and removed in 1.0.0.
+A `Decimal` amount passed from Python is not held to the length and exponent bounds.
 
 The standalone Currency, Discount, Fee, Refund and Tip guards take no `rounding_mode`, and still round half up.
+
+<Warning>
+**The decimal format is deprecated in releases after v0.7.1**, and qwed-ucp plans to remove it in 1.0.0. Verdicts do not change. In Python, asking for it in any way (`UCPVerifier`, `ReadingContext`, the guards, `AttestationGuard`, `UCPVerifier(context=...)` or `QWEDUCPMiddleware`) issues a `DeprecationWarning`: `amount_format='decimal' is deprecated since qwed-ucp 0.8.0 and is to be removed in 1.0.0: send amounts in minor units, as UCP defines them (amount_format='minor', the default)`. One `UCPVerifier` warns once, not once per guard. The warning names your own line, except for `QWEDUCPMiddleware`: Starlette builds the middleware on the first request, so its warning names a FastAPI or Starlette line. Rebuilding a context from a recorded result does not warn. In Express, `amountFormat: 'decimal'` emits a `DeprecationWarning` with code `QWED_UCP_DECIMAL_FORMAT` once per process. The middleware factory warns only after all its options pass validation.
+</Warning>
 
 <Warning>
 **Upgrading to releases after v0.6.1.** Before: v0.6.1 read amounts as positive decimal major units (`"amount": 108.25`), refused negative discounts, and read a line's top-level `price`. After: a decimal checkout no longer verifies by default.
@@ -68,7 +72,7 @@ The standalone Currency, Discount, Fee, Refund and Tip guards take no `rounding_
 2. For checkouts tagged `ucp.version` 2026-04-08, set `spec_version="2026-04-08"`, or they are `UNVERIFIABLE`.
 3. In releases after v0.7.0, declare the version on every minor-format checkout, such as `"ucp": {"version": "2026-08-25"}` (the configured `spec_version`), and always send `line_items`. A checkout without them is `UNVERIFIABLE` or `FAILED`.
 4. Use the UCP statuses: `canceled`, not `cancelled`. `failed` is no longer a status, and a checkout must have one.
-5. To keep the old reading for now, pass `amount_format="decimal"`. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
+5. To keep the old reading for now, pass `amount_format="decimal"`, which is deprecated in releases after v0.7.1. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
 6. Upgrade the services that check attestation tokens together with the ones that issue them. See [Attestation guard](#10-attestation-guard).
 </Warning>
 
