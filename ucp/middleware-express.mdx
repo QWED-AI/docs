@@ -246,29 +246,18 @@ app.use(createQWEDUCPMiddleware({
 const checkouts = new Map();
 let counter = 1;
 
+// Your own tax rate. The middleware checks that the checkout's amounts agree
+// with the rate it states, not that the rate is yours, so check that here.
+const MERCHANT_TAX_RATE = 0.0825;
+
 app.post('/checkout-sessions', (req, res) => {
-  // The middleware has verified req.body. Amounts are integers in minor units.
-  const { ucp, currency = 'USD', status, tax_rate, line_items = [] } = req.body;
+  // The middleware has verified req.body before this handler runs
+  if (req.body.tax_rate !== MERCHANT_TAX_RATE) {
+    return res.status(422).json({ error: 'tax_rate is not this merchant\'s rate' });
+  }
 
-  const subtotal = line_items.reduce(
-    (sum, line) => sum + line.item.price * line.quantity, 0);
-  const tax = Math.round(subtotal * tax_rate); // half up, as the middleware rounds
-  const total = subtotal + tax;
-
-  const checkout = {
-    id: `checkout_${counter++}`,
-    ucp,
-    currency,
-    status,
-    tax_rate,
-    line_items,
-    totals: [
-      { type: 'subtotal', amount: subtotal },
-      { type: 'tax', amount: tax },
-      { type: 'total', amount: total }
-    ]
-  };
-  
+  // Store the verified checkout as it is, with an ID of your own
+  const checkout = { ...req.body, id: `checkout_${counter++}` };
   checkouts.set(checkout.id, checkout);
   res.status(201).json(checkout);
 });

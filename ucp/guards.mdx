@@ -679,6 +679,10 @@ attester = AttestationGuard(
 )
 ```
 
+<Warning>
+A consumed ID that leaves Redis before its token expires lets that token verify again. Run this Redis with `maxmemory-policy noeviction`, so that it refuses writes rather than evict a key, and keep its keys from anyone else who could delete them: restrict it to your workers' network, and use authentication and TLS (`redis.Redis(..., password=..., ssl=True)`).
+</Warning>
+
 ### Usage - create a receipt
 
 `create_receipt` produces a non-cryptographic audit summary that pairs with an attestation. Its `verified` field is the guard's own verdict on the checkout, as in `sign_checkout`: `true` only when the verifier verifies the checkout and any `verification_result` you pass is marked verified. The `attestation_id` should be the same UUID returned in `sign_checkout(...).details["attestation_id"]`, and `transaction_attempt_id` must match the value bound into the JWT.
