@@ -17,6 +17,8 @@ Copy the middleware file from the GitHub repository:
 curl -O https://raw.githubusercontent.com/QWED-AI/qwed-ucp/main/middleware/express/qwed-ucp-middleware.js
 ```
 
+In releases after v0.7.1, `qwed-ucp-middleware.js` loads `canonical.js`, `verification-context.js` and `package.json` from its own folder, so copy the whole `middleware/express` folder rather than the one file. The package requires Node.js `^14.18.0 || >=16.0.0` (up to v0.7.1, `>=14.0.0`).
+
 ---
 
 ## Basic usage
@@ -140,11 +142,15 @@ When verification fails, the middleware returns a 422 response. In releases afte
   "message": "Total mismatch: calculated 98.25, declared 100.00",
   "code": "VERIFICATION_FAILED",
   "details": [
-    {"guard": "Currency Guard", "verified": true, "error": null},
-    {"guard": "Money Guard", "verified": false, "error": "Total mismatch..."}
+    {"guard": "Money Guard", "verified": false, "error": "Total mismatch..."},
+    {"guard": "State Guard", "verified": true, "error": null},
+    {"guard": "Structure Guard", "verified": true, "error": null},
+    {"guard": "Line Items Guard", "verified": true, "error": null}
   ]
 }
 ```
+
+This sample shows the guards `verifyCheckoutLocally` runs in releases after v0.7.1: Money, State, Structure and Line Items, in that order, as the Python verifier does. Up to v0.7.1, it ran a Currency guard first and no Structure guard.
 
 ---
 
@@ -160,6 +166,30 @@ From qwed-ucp 0.6.0, the Express Money and Line Items guards apply the same rule
 In releases after v0.6.1, the Express guards apply the minor format rules by default, in `BigInt` arithmetic. `verifyCheckoutLocally`, `verifyTotalsMath`, `verifyLineItems` and `verifyState` take the options as their second argument, such as `verifyCheckoutLocally(checkout, { amountFormat: 'decimal' })`, and the result of `verifyCheckoutLocally()` carries the `context` it was read in.
 
 Every guard result, and the result of `verifyCheckoutLocally()`, carries a `status` of `VERIFIED`, `FAILED` or `UNVERIFIABLE`. The most severe status of any guard becomes the result's `status`. The middleware answers both `FAILED` and `UNVERIFIABLE` with the 422 `VERIFICATION_FAILED` response.
+
+---
+
+## Structure checks and Verification Context documents
+
+In releases after v0.7.1, `verifyStructure` replaces the Currency guard in `verifyCheckoutLocally`. `verifyCurrency` is still exported. The Structure guard refuses:
+
+- A currency that is not exactly three capital letters, such as `usd`
+- A status outside the amount format's list of statuses
+- In the minor format, a total amount, line `item.price` or `quantity` that is not a whole number within ±(2^53 − 1), or a quantity below 1
+- In the decimal format, a total amount written as text, or a line item without a string `id`
+
+`toVerificationContext(result)` returns the result of `verifyCheckoutLocally` as a QWED Verification Context v1.0 document, the same one, byte for byte once canonicalised, that the Python verifier's `result.to_verification_context()` returns. `result.checkoutHash` names the checkout: `"sha256:"` and the SHA-256 of its RFC 8785 canonical JSON. Gate on the admission, as on the [Python document](/ucp/guards#verification-context-document):
+
+```javascript
+const { verifyCheckoutLocally, toVerificationContext } = require('qwed-ucp');
+
+const document = toVerificationContext(verifyCheckoutLocally(checkout));
+if (document.context.decision.admission === 'ADMIT') {
+  // the checkout verified
+}
+```
+
+`verifyCheckoutLocally` hashes the value it is given. In the middleware, that is what `express.json()` parsed, and `JSON.parse` may round an integer beyond 2^53 − 1 to the nearest double. So Express can hash a number other than the one sent, where Python refuses an integer no double holds exactly.
 
 ---
 

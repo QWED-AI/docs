@@ -212,6 +212,8 @@ result = guard.verify(checkout_data)
 - Correct types (string, number, array)
 - Valid enum values (status, total types)
 
+In releases after v0.7.1, the Structure guard also refuses a currency that is not exactly three capital letters, such as `"USD\n"`, and `"currency": null`.
+
 ---
 
 ## 4. Line items guard
@@ -499,6 +501,12 @@ The `currency` argument of `FeeGuard`, `TipGuard`, `DiscountGuard` and `RefundGu
 In releases after v0.6.1, every token records the reading context it was issued in, and its issuer is `qwed-ucp-attestation/v2`. `verify_attestation` refuses a token with no context or with another context. A v0.6.1 reader refuses these tokens with `Invalid issuer`, and a newer reader refuses v0.6.1 tokens, so upgrade the services that issue tokens and the ones that check them together. `AttestationGuard` raises `ValueError` when you give it a verifier that reads amounts in another context. `create_receipt` records the context too.
 </Note>
 
+<Warning>
+**v3 tokens in releases after v0.7.1.** Before: up to v0.7.1, tokens had the issuer `qwed-ucp-attestation/v2`, a `checkout_hash` that was the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`, and fixed `engine` and `verification_mode` claims. After: the issuer is `qwed-ucp-attestation/v3`, `checkout_hash` is `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON, and a `verification_context` claim (`spec_version` `"1.0"` and the document's `proof_ref`) replaces `engine` and `verification_mode`. `verify_attestation` refuses v2 tokens, and refuses a token without an exact `verification_context` claim with `Attestation names no Verification Context document`. A v2 reader refuses v3 tokens. Upgrade the services that issue tokens and the ones that check them together.
+</Warning>
+
+In releases after v0.7.1, `sign_checkout` signs only when the verifier's [Verification Context document](#verification-context-document) admits the checkout and names this checkout. A custom verifier must return a result as `UCPVerifier.verify_checkout` records it: its context, its four guards in order, and the checkout's hash. A wrapper that returns `UCPVerifier`'s result works. A checkout that holds any number beyond ±2**53 is not signed. Key order does not change the hash, and `100` and `100.0`, or `0` and `-0.0`, hash alike.
+
 ### Usage - sign a checkout
 
 Every attestation is bound to a **single verification event**. You must pass a unique `transaction_attempt_id` and a one-time `request_nonce` when signing — the same values must be supplied at verify time. This prevents an attestation from one checkout being replayed against another.
@@ -679,19 +687,21 @@ print(receipt["receipt_id"])              # "QWED-<attestation-id-uppercase>"
 print(receipt["attestation_id"])          # Matches the JWT `jti`
 print(receipt["transaction_attempt_id"])  # Same value passed to sign_checkout
 print(receipt["verified"])                # True only when the guard's verifier verifies the checkout
-print(receipt["engine"])                  # "QWED-Deterministic-v1"
+print(receipt["engine"])                  # "QWED-Deterministic-v1" up to v0.7.1
 ```
+
+In releases after v0.7.1, the receipt carries `verification_context`, the verifier's Verification Context document, in place of `engine` and `verification_mode`. Its admission agrees with the receipt: an `ADMIT` document when the receipt is verified, and the `DENY` document for a checkout that fails. `verification_context` is `None` only when no document agrees with the receipt: you marked the result failed, the verifier read another context, or its document names another checkout.
 
 ### JWT payload fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `iss` | `string` | `"qwed-ucp-attestation"` up to v0.6.1, and `"qwed-ucp-attestation/v2"` in releases after v0.6.1 |
+| `iss` | `string` | `"qwed-ucp-attestation"` up to v0.6.1, `"qwed-ucp-attestation/v2"` in v0.7.0 and v0.7.1, and `"qwed-ucp-attestation/v3"` in releases after v0.7.1 |
 | `context` | `object` | In releases after v0.6.1: the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`) the checkout was verified in |
 | `jti` | `string` | Unique attestation ID (UUID) — used for single-use enforcement |
 | `iat` | `int` | Issued-at Unix timestamp |
 | `exp` | `int` | Expiration timestamp (1 hour after issuance) |
-| `checkout_hash` | `string` | SHA-256 hash of the checkout object |
+| `checkout_hash` | `string` | Up to v0.7.1: the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`. In releases after v0.7.1: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON |
 | `transaction_attempt_id` | `string` | Verification attempt binding (required) |
 | `request_nonce` | `string` | One-time nonce for this verification event (required) |
 | `session_id` | `string` \| `null` | Optional session binding, enforced at verify time when set |
@@ -701,8 +711,9 @@ print(receipt["engine"])                  # "QWED-Deterministic-v1"
 | `status` | `string` | Always `"VERIFIED"`. Tokens issued before 0.4.0 have no `status` and are refused |
 | `guards_passed` | `array` | Names of the guards in the verifier's result |
 | `errors` | `array` | List of errors (if any) |
-| `engine` | `string` | `"QWED-Deterministic-v1"` |
-| `verification_mode` | `string` | `"deterministic"` |
+| `engine` | `string` | `"QWED-Deterministic-v1"`. Up to v0.7.1 only |
+| `verification_mode` | `string` | `"deterministic"`. Up to v0.7.1 only |
+| `verification_context` | `object` | In releases after v0.7.1: `spec_version` (`"1.0"`) and `proof_ref` of the verifier's Verification Context document |
 
 <Warning>
 In production, set `QWED_ATTESTATION_SECRET` as an environment variable or pass `secret_key` directly. Without a secret, initialization raises a `ValueError` unless `allow_insecure=True` or the `QWED_DEV_MODE=1` env var is set.
@@ -721,6 +732,30 @@ All guard results and `UCPVerificationResult` include:
 | `engine` | `string` | `"QWED-Deterministic-v1"` |
 | `verification_mode` | `string` | `"deterministic"` |
 | `error` | `string` | Error message (when `verified` is `false`) |
+
+`engine` and `verification_mode` are fixed labels. In releases after v0.7.1, a `UCPVerifier.verify_checkout()` result also has `checkout_hash`: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON. It is `None` when the checkout has no canonical encoding: a NaN, a lone surrogate, nesting deeper than 64, or any number beyond ±2**53.
+
+### Verification Context document
+
+In releases after v0.7.1, `result.to_verification_context()` returns a full `verify_checkout()` result as a [QWED Verification Context](/specs/verification-context) v1.0 document. Standalone guard results and `verify_totals_only()` have no such method. Gate on the document's admission, not on the verdict:
+
+```python
+document = verifier.verify_checkout(checkout).to_verification_context()
+if document["context"]["decision"]["admission"] == "ADMIT":
+    proceed_to_payment(checkout)
+```
+
+| `status` | Verdict and admission |
+|----------|-----------------------|
+| `VERIFIED` | `VERIFIED · ADMIT` |
+| `FAILED` | `VERIFIED · DENY` |
+| `UNVERIFIABLE`, `UNSUPPORTED`, `PARTIAL` | `UNVERIFIABLE · DENY` |
+| `ENGINE_ERROR`, `QUARANTINED` | `BLOCKED · DENY` |
+
+- The document is not signed. Its `proof_ref` shows that the document is whole, not who wrote it.
+- No error text and no value of the checkout is copied in: the document names the checkout by its hash.
+- The builder reads only the result's `status`, `verified`, each guard's name, status and `verified`, `context` and `checkout_hash`. It checks only that these are well formed and agree with each other, and gives a `BLOCKED` document otherwise, or when the checkout has no canonical encoding.
+- It does not detect a change that stays consistent, such as another supported `context` or another well-formed `checkout_hash`, or a result built by hand. Build the document from the result `verify_checkout` returned, unchanged. To trust a verdict reached elsewhere, verify the checkout again or use an [attestation](#10-attestation-guard).
 
 ---
 
