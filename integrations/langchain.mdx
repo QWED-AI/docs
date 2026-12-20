@@ -10,7 +10,7 @@ description: "Use QWED with LangChain via QWEDTool for verified AI chains and ag
 pip install 'qwed[langchain]'
 ```
 
-The `langchain` extra installs `langchain-core` 0.3.0 or later and `langchain` 1.0.0 or later. `qwed_sdk.langchain` imports from `langchain-core`, and the qwed-verification CI tests it against langchain-core 0.3.0, langchain 1.0.0 and the newest release. Without LangChain, `qwed_sdk.langchain` still imports, but building a tool or the callback raises `ImportError` naming `qwed[langchain]`.
+From v18.0.0, the `langchain` extra installs `langchain-core` 0.3.0 or later and `langchain` 1.0.0 or later. `qwed_sdk.langchain` imports from `langchain-core`, and the qwed-verification CI tests it against langchain-core 0.3.0, langchain 1.0.0 and the newest release. Without LangChain, `qwed_sdk.langchain` still imports, but building a tool or the callback raises `ImportError` naming `qwed[langchain]`.
 
 The examples below use `"openai:..."` model names, which also need `langchain-openai` (`pip install langchain-openai`). The `langchain` extra installs no model provider.
 
@@ -130,7 +130,7 @@ print(result.status)
 
 `QWEDVerifiedChain` calls the runnable's `invoke` or `ainvoke`. `run` and `arun` remain as other names for them. `result.output` is the runnable's output as it returned it, so a message keeps its tool calls. The wrapper sends the output's text to QWED: a string, or a message whose content is a string. For any other output, it sends nothing and returns `verified=False` with status `UNVERIFIABLE`. `ainvoke` sends the QWED request from a thread, off the event loop.
 
-`auto_correct=True` has no effect. It emits a `DeprecationWarning`, and the wrapper never replaces the output.
+From v18.0.0, `auto_correct=True` has no effect. It emits a `DeprecationWarning`, and the wrapper never replaces the output.
 
 The callback and `QWEDVerifiedChain` read the client's `is_verified`, which follows the server's admission: `result.verified` is `True` only when the server admitted the output, and a `BLOCKED` or `UNVERIFIABLE` result is never verified. `QWEDVerifiedChain` checks the output with `client.verify()`, which calls `/verify/natural_language`, so `result.verified` is `False` while that route admits no result. The tools call a result wrong only when QWED decided it.
 
