@@ -40,7 +40,7 @@ See [Server address](/sdks/python#server-address).
 - **Imports from `langchain-core`.** The qwed-verification CI tests the module against langchain-core 0.3.0, langchain 1.0.0 and the newest release.
 - **The `langchain` extra.** `qwed[langchain]` installs `langchain-core>=0.3.0` and `langchain>=1.0.0`. Before: it required `langchain>=0.1.0` and `langchain-core` with no version bound.
 - **No LangChain, no guard.** Without LangChain the module still imports, but building a tool or the callback raises `ImportError` naming `qwed[langchain]`.
-- **Runnables.** `QWEDVerifiedChain` calls `invoke` and `ainvoke`, and keeps `run` and `arun` as other names for them. It returns the runnable's output as it is and verifies its text: a string, or a message whose content is a string. Any other output is `verified=False`, `UNVERIFIABLE`, and is not sent. `ainvoke` sends the QWED request from a thread, off the event loop.
+- **Runnables.** `QWEDVerifiedChain` calls `invoke` and `ainvoke`, and keeps `run` and `arun` as other names for them. It returns the runnable's output as it is and verifies its text: a string, or a message whose content is a string. For any other output, it sends nothing and returns `verified=False` with status `UNVERIFIABLE`. `ainvoke` sends the QWED request from a thread, off the event loop.
 - **Run outputs.** The callback reads a run's output that is a string, a message, a dict or a list. Before: `on_chain_end` read only the string values of a dict.
 - **Logging.** The callback logs its results through `logging` instead of printing them, so a console that cannot encode them no longer makes the callback fail.
 - **Async tool arguments.** `QWEDMathTool` and `QWEDCodeTool` take `expression=` and `code=` through `ainvoke` too.
@@ -56,7 +56,7 @@ The callback and the CrewAI `QWEDVerifiedAgent` took `block_on_failure`, stored 
 - **CrewAI:** QWED checks every output of the agent's tasks and of its `kickoff`. The agent may use only the QWED tools, and streaming, step callbacks and memory are refused. See [Block output that QWED didn't verify](/integrations/crewai#block-output-that-qwed-didnt-verify).
 
 <Warning>
-**`auto_correct` no longer replaces the output.** Before: `QWEDVerifiedChain(auto_correct=True).run()` replaced an output QWED did not verify with the result's `corrected` text when the result had one, and that text was not verified. After: `auto_correct=True` emits a `DeprecationWarning` and has no effect. Remove the argument.
+**`auto_correct` no longer replaces the output.** Before: `QWEDVerifiedChain(auto_correct=True).run()` replaced an output QWED did not verify with the result's `corrected` text when the result had one, and QWED had not verified that text either. After: `auto_correct=True` emits a `DeprecationWarning` and has no effect. Remove the argument.
 </Warning>
 
 See [LangChain integration](/integrations/langchain).
