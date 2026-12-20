@@ -142,6 +142,9 @@ curl --fail-with-body -X POST http://localhost:8000/agents/42/token/reissue \
 |--------|---------|
 | `403` | The API key isn't live, or the key owner's role is below `member` |
 | `404` | No agent with this ID exists in your organization, including an agent in another organization |
+| `409` | From v17.0.3. Another request re-issued this agent's token at the same time and changed it first. The response holds no token. The other request's new token is the one that works. A further re-issue replaces that token too, so send one only if you mean to replace it |
+
+From v8.0.0 to v17.0.2, two re-issues of one agent's token at the same time could both return `200`, and only one of the two tokens worked.
 
 <Warning>The new `agent_token` is shown only once. Store it securely.</Warning>
 
