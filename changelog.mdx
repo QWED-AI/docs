@@ -13,18 +13,18 @@ Jump to: [Slow requests no longer stop the server](#qwed-verification-—-slow-r
 
 **v17.0.3** · [GitHub PR #812](https://github.com/QWED-AI/qwed-verification/pull/812) · [GHSA-cxc2-m85p-hpmg](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-cxc2-m85p-hpmg)
 
-> A request kept its database connection until it ended, including the wait for a model, an engine or a password hash, and the API key check queried the database on the event loop. With about 16 slow requests at once, the next request waited for a connection on the event loop, so no other request ran. The advisory reports that `/health` did not answer for 30 seconds or more and some requests got `500`, for every organization. The advisory lists servers from v8.0.0 to v17.0.2 as affected, with SQLite and with PostgreSQL. No verdict was wrong and no data was disclosed.
+> A request kept its database connection until it ended, including the wait for a model, an engine or a password hash. The API key check also queried the database on the event loop. With about 16 slow requests at once, the next request waited for a connection on the event loop, so no other request ran. The advisory reports that `/health` didn't answer for 30 seconds or more, and that some requests got `500`, for every organization. It lists servers from v8.0.0 to v17.0.2 as affected, with SQLite and with PostgreSQL. No verdict was wrong, and QWED disclosed no data.
 
 ### What changed
 
 - **Connections go back early.** A request gives its database connection back once QWED knows the caller, before an engine, a model or a password hash runs.
 - **No database wait on the event loop.** The API key and session checks, and the routes that only read or write the database, run in worker threads. None of them holds a connection while it waits for a thread. QWED appends audit entries in a thread of their own.
 - **Agent daily cost.** The database adds each call's cost to an agent's daily cost, so calls that end at the same time each count against its budget.
-- **Concurrent sign-ups.** When two sign-ups for one email or organization name run at the same time, `POST /auth/signup` answers the second with `400`, as it does when the name was taken before. v17.0.2 answered it with `500`.
-- **Concurrent token re-issues.** When two re-issues of one agent's token run at the same time, `POST /agents/{agent_id}/token/reissue` answers the one that lost with `409`. Before, both got `200` and one of the two tokens didn't work.
-- **Batch polls.** `GET /verify/batch/{job_id}` shows an item as `pending`, with no result or error, until QWED has written its audit row. Before, a poll could show the item's verdict while its audit row was still being written.
+- **Concurrent sign-ups.** When two sign-ups for one email or organization name run at the same time, `POST /auth/signup` answers the second with `400`, as it does when an earlier sign-up took the name. v17.0.2 answered it with `500`.
+- **Concurrent token re-issues.** When two re-issues of one agent's token run at the same time, `POST /agents/{agent_id}/token/reissue` answers the one that lost with `409`. Before, both got `200`, and one of the two tokens didn't work. After a `409`, the other request's token is the one that works.
+- **Batch polls.** `GET /verify/batch/{job_id}` shows an item as `pending`, with no result or error, until QWED has written its audit row. Before, a poll could show the item's verdict while QWED was still writing its audit row.
 
-No other response changes, and the release adds no setting. The advisory recommends upgrading to v17.0.3 and lists workarounds for servers that can't upgrade yet.
+No other response changes, and the release adds no setting. v18.0.0 includes this fix. The advisory recommends upgrading to v17.0.3 and lists workarounds for servers that can't upgrade yet.
 
 See [GET /verify/batch/\{job_id\}](/api/endpoints#get-%2Fverify%2Fbatch%2F) and [POST /agents/\{agent_id\}/token/reissue](/api/admin-endpoints#post-%2Fagents%2F%2Ftoken%2Freissue).
 
