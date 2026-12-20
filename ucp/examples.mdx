@@ -5,7 +5,9 @@ sidebarTitle: "Examples and use cases"
 description: "Real-world QWED UCP examples for AI commerce verification, checkout validation, refund flows, currency conversion checks, and end-to-end transaction safety."
 ---
 
-Real-world examples of using QWED-UCP for commerce verification.
+Examples of QWED-UCP checking what an AI agent puts in a checkout. Every example runs as written against qwed-ucp 0.8.0, and the comments show what it prints.
+
+Amounts are integers in the currency's minor units, as UCP 2026-08-25 defines them: `4999` is $49.99, and a discount is negative. Each checkout declares `ucp.version` and has `line_items`, which qwed-ucp requires from v0.7.1. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ---
 
@@ -13,41 +15,42 @@ Real-world examples of using QWED-UCP for commerce verification.
 
 ### Scenario
 
-An AI shopping assistant helps a user buy flowers online. The AI calculates discounts and taxes.
+An AI shopping assistant helps a user buy flowers online. It works out the discount, the shipping and the tax, so check each amount before the user pays.
 
 ### The checkout data
 
 ```python
 checkout = {
+    "ucp": {"version": "2026-08-25"},
     "currency": "USD",
     "status": "ready_for_complete",
+    "discount_rate": 0.10,             # basis for the discount
+    "shipping": [{"amount": 599}],     # basis for the fulfillment charge
+    "tax_rate": 0.0825,                # basis for the tax
+    "tax_basis": "subtotal_after_discount_plus_fulfillment",
     "line_items": [
         {
             "id": "red-roses-dozen",
             "quantity": 2,
-            "item": {
-                "name": "Red Roses (Dozen)",
-                "price": 49.99
-            }
+            "item": {"title": "Red Roses (Dozen)", "price": 4999}
         },
         {
             "id": "crystal-vase",
             "quantity": 1,
-            "item": {
-                "name": "Crystal Vase",
-                "price": 29.99
-            }
+            "item": {"title": "Crystal Vase", "price": 2999}
         }
     ],
     "totals": [
-        {"type": "subtotal", "amount": 129.97},  # 2×49.99 + 29.99
-        {"type": "discount", "amount": 12.99},   # 10% off
-        {"type": "tax", "amount": 9.62},         # 8.25% tax
-        {"type": "shipping", "amount": 5.99},
-        {"type": "total", "amount": 132.59}
+        {"type": "subtotal", "amount": 12997},     # 2 × 4999 + 2999
+        {"type": "discount", "amount": -1300},     # 10% of 12997, rounded half up
+        {"type": "fulfillment", "amount": 599},
+        {"type": "tax", "amount": 1014},           # 8.25% of 12296, rounded half up
+        {"type": "total", "amount": 13310}         # 12997 - 1300 + 599 + 1014
     ]
 }
 ```
+
+The UCP total types are `subtotal`, `discount`, `items_discount`, `fulfillment`, `tax`, `fee` and `total`. Shipping goes in `fulfillment`.
 
 ### Verification
 
@@ -57,12 +60,20 @@ from qwed_ucp import UCPVerifier
 verifier = UCPVerifier()
 result = verifier.verify_checkout(checkout)
 
-# Verification breakdown:
-# ✅ Line Items: 2×49.99 + 1×29.99 = 129.97
-# ✅ Discount: 10% of 129.97 = 12.997 ≈ 12.99
-# ✅ Tax: 8.25% of (129.97 - 12.99) = 9.65 ≈ 9.62 (within tolerance)
-# ✅ Total: 129.97 - 12.99 + 9.62 + 5.99 = 132.59
+print(result.verified)  # True
+print(result)           # ✅ All guards passed
 ```
+
+`UCPVerifier` runs the Money, State, Structure and Line Items guards. Each amount is worked out again from its basis: the discount from `discount_rate`, the fulfillment charge from `shipping`, the tax from `tax_rate` on the base that `tax_basis` names, and the subtotal from the line items. The total must then equal the sum of the other entries exactly. There is no tolerance:
+
+```python
+checkout["totals"][4]["amount"] = 13311
+result = verifier.verify_checkout(checkout)
+print(result.verified)  # False
+print(result.error)     # Total mismatch: expected 13310, got 13311 (diff: 1)
+```
+
+A positive discount fails with `discount must be negative`, and a tax with no `tax_rate` or `tax_lines` is `UNVERIFIABLE`. Fields such as `discount_code` or `fulfillment_method` describe an amount but prove nothing about it.
 
 ---
 
@@ -70,40 +81,42 @@ result = verifier.verify_checkout(checkout)
 
 ### Scenario
 
-AI agent booking a hotel in Tokyo. JPY has no decimal places.
+An AI agent books a hotel in Tokyo. JPY has no minor units, so an amount is a whole number of yen.
 
 ### Correct (verified)
 
 ```python
 checkout_japan = {
+    "ucp": {"version": "2026-08-25"},
     "currency": "JPY",
+    "status": "ready_for_complete",
+    "tax_rate": 0.10,  # 10% consumption tax
     "line_items": [
         {"id": "hotel-room", "quantity": 3, "item": {"price": 15000}}
     ],
     "totals": [
         {"type": "subtotal", "amount": 45000},
-        {"type": "tax", "amount": 4500},  # 10% consumption tax
+        {"type": "tax", "amount": 4500},
         {"type": "total", "amount": 49500}
     ]
 }
 
 result = verifier.verify_checkout(checkout_japan)
-# ✅ VERIFIED - No decimals, math correct
+print(result.verified)  # True
 ```
 
 ### Incorrect (blocked)
 
 ```python
-checkout_japan_bad = {
-    "currency": "JPY",
-    "totals": [
-        {"type": "total", "amount": 49500.50}  # JPY can't have decimals!
-    ]
-}
+checkout_japan["totals"][1]["amount"] = 4501   # the agent rounded the tax up
+checkout_japan["totals"][2]["amount"] = 49501
 
-result = verifier.verify_checkout(checkout_japan_bad)
-# ❌ FAILED: JPY amounts cannot have decimal places
+result = verifier.verify_checkout(checkout_japan)
+print(result.verified)  # False
+print(result.error)     # tax at rate 0.1 of 45000 is 4500, not 4501
 ```
+
+An amount that isn't an integer, such as `4500.5`, is `FAILED` too, whatever the currency.
 
 ---
 
@@ -111,7 +124,7 @@ result = verifier.verify_checkout(checkout_japan_bad)
 
 ### Scenario
 
-AI applies a "20% off" coupon. Need to verify the math.
+An AI applies a "20% off" coupon. Check its arithmetic with the Discount guard, which takes decimal amounts.
 
 ### Percentage discount
 
@@ -127,20 +140,20 @@ result = guard.verify_percentage_discount(
     discount_amount=Decimal("30.00"),
     percentage=Decimal("20")
 )
-# ✅ VERIFIED: 20% of 150 = 30
+print(result.verified)  # True
 ```
 
-### AI makes mistake
+### AI makes a mistake
 
 ```python
-# AI claims: 20% of $150 = $35 (WRONG!)
+# AI claims: 20% of $150 = $35
 result = guard.verify_percentage_discount(
     subtotal=Decimal("150.00"),
     discount_amount=Decimal("35.00"),
     percentage=Decimal("20")
 )
-# ❌ FAILED: 20% of $150 = $30, not $35
-# Error: Discount calculation mismatch: expected $30.00, got $35.00
+print(result.verified)  # False
+print(result.error)     # 20% of 150.00 = 30.00, not 35.00
 ```
 
 ---
@@ -149,7 +162,7 @@ result = guard.verify_percentage_discount(
 
 ### Scenario
 
-Checkout progresses through states. Invalid transitions should be blocked.
+A checkout moves through UCP's statuses. A step backwards must be refused.
 
 ### Valid flow
 
@@ -157,29 +170,36 @@ Checkout progresses through states. Invalid transitions should be blocked.
 from qwed_ucp.guards import StateGuard
 
 guard = StateGuard()
+version = {"version": "2026-08-25"}
 
-# Step 1: Empty cart
-guard.verify({"status": "incomplete", "line_items": []})
-# ✅ Valid: incomplete can be empty
+# Step 1: empty cart
+print(guard.verify({"ucp": version, "status": "incomplete", "line_items": []}).verified)
+# True: incomplete can be empty
 
-# Step 2: Items added, ready
-guard.verify({"status": "ready_for_complete", "line_items": [{"id": "item1"}]})
-# ✅ Valid: ready_for_complete has items
+# Step 2: items added, ready
+print(guard.verify({"ucp": version, "status": "ready_for_complete", "line_items": [{"id": "item1"}]}).verified)
+# True: ready_for_complete has items
 
-# Step 3: Completed
-guard.verify({"status": "completed", "order": {"id": "ORD-123"}})
-# ✅ Valid: completed has order object
+# Step 3: completed
+print(guard.verify({
+    "ucp": version,
+    "status": "completed",
+    "line_items": [{"id": "item1"}],
+    "order": {"id": "ORD-123"}
+}).verified)
+# True: completed has items and an order object
 ```
 
 ### Invalid transition (blocked)
 
 ```python
 # Trying to go backwards: completed → ready_for_complete
-guard.verify_transition(
-    from_state="completed",
-    to_state="ready_for_complete"
+result = guard.verify_transition(
+    from_status="completed",
+    to_status="ready_for_complete"
 )
-# ❌ FAILED: Cannot transition from 'completed' to 'ready_for_complete'
+print(result.verified)  # False
+print(result.error)     # Invalid transition: 'completed' -> 'ready_for_complete'. Valid: []
 ```
 
 ---
@@ -189,67 +209,60 @@ guard.verify_transition(
 ### Full implementation
 
 ```python
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from typing import List
-from qwed_ucp.middleware.fastapi import QWEDUCPMiddleware
 import logging
 
-# Configure logging
+from fastapi import FastAPI, Request
+from qwed_ucp.middleware.fastapi import QWEDUCPMiddleware
+
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Commerce API with QWED-UCP")
 
-# Add verification middleware
+# Verify every POST, PUT and PATCH whose path contains /api/v1/checkout
 app.add_middleware(
     QWEDUCPMiddleware,
     verify_paths=["/api/v1/checkout"],
-    on_failure="reject",  # or "log" to just log without blocking
-    tolerance=0.01
+    block_on_failure=True,   # the default: a failed checkout gets 422
 )
 
-class LineItem(BaseModel):
-    id: str
-    quantity: int
-    price: float
-
-class CheckoutRequest(BaseModel):
-    currency: str
-    line_items: List[LineItem]
-    discount_percent: float = 0
-    shipping: float = 0
-
 @app.post("/api/v1/checkout")
-async def process_checkout(request: CheckoutRequest):
-    """
-    Process checkout - QWED-UCP already verified the math!
-    """
-    # Calculate totals (these are already verified by middleware)
-    subtotal = sum(item.price * item.quantity for item in request.line_items)
-    discount = subtotal * (request.discount_percent / 100)
-    tax = (subtotal - discount) * 0.0825  # 8.25% tax
-    total = subtotal - discount + tax + request.shipping
-    
-    return {
-        "status": "completed",
-        "order_id": "ORD-" + str(hash(str(request)))[:8],
-        "total": round(total, 2),
-        "verified": True
-    }
-
-@app.exception_handler(HTTPException)
-async def verification_error_handler(request, exc):
-    if exc.status_code == 422:
-        return JSONResponse(
-            status_code=422,
-            content={
-                "error": "verification_failed",
-                "message": exc.detail,
-                "help": "Please recalculate and try again"
-            }
-        )
-    raise exc
+async def process_checkout(request: Request):
+    # The middleware has already verified this body.
+    checkout = await request.json()
+    total = next(t["amount"] for t in checkout["totals"] if t["type"] == "total")
+    return {"status": "accepted", "currency": checkout["currency"], "total": total}
 ```
+
+The client sends the whole checkout, totals included, and the middleware verifies it before `process_checkout` runs:
+
+```python
+from fastapi.testclient import TestClient
+
+client = TestClient(app)
+checkout = {
+    "ucp": {"version": "2026-08-25"},
+    "currency": "USD",
+    "status": "ready_for_complete",
+    "tax_rate": 0.0825,
+    "line_items": [{"id": "bouquet", "quantity": 1, "item": {"price": 10000}}],
+    "totals": [
+        {"type": "subtotal", "amount": 10000},
+        {"type": "tax", "amount": 825},
+        {"type": "total", "amount": 10825},
+    ],
+}
+
+response = client.post("/api/v1/checkout", json=checkout)
+print(response.status_code)                    # 200
+print(response.headers["X-QWED-Verified"])     # true
+
+checkout["totals"][2]["amount"] = 10826
+response = client.post("/api/v1/checkout", json=checkout)
+print(response.status_code)                    # 422
+print(response.json()["code"])                 # VERIFICATION_FAILED
+```
+
+The middleware writes the 422 response itself, before your handler runs, so there is no exception for your app to catch. The middleware checks that the amounts agree with the rates in the checkout, not that the rates are yours: compare `tax_rate` with your own setting in the handler. See [FastAPI middleware](/ucp/middleware-fastapi) for every option.
 
 ---
 
@@ -257,55 +270,62 @@ async def verification_error_handler(request, exc):
 
 ### Full implementation
 
+```bash
+npm install qwed-ucp express
+```
+
 ```javascript
 const express = require('express');
-const { createQWEDUCPMiddleware, UCPVerifier } = require('qwed-ucp-middleware');
+const { createQWEDUCPMiddleware } = require('qwed-ucp');
 
 const app = express();
-app.use(express.json());
+app.use(express.json());   // before the middleware, so it sees the parsed body
 
-// Create verifier with custom config
-const verifier = new UCPVerifier({
-    tolerance: 0.01,
-    strictMode: true
-});
-
-// Add middleware to checkout routes
-app.use('/api/checkout', createQWEDUCPMiddleware({
-    verifier,
-    onFailure: (error, req, res) => {
-        res.status(422).json({
-            error: 'verification_failed',
-            guard: error.guard,
-            message: error.message,
-            expected: error.expected,
-            actual: error.actual
-        });
+// Verify POST, PUT and PATCH requests under /api/checkout
+app.use(createQWEDUCPMiddleware({
+    verifyPaths: ['/api/checkout'],
+    onFailed: (result, req) => {
+        console.warn('QWED-UCP refused', req.method, req.originalUrl, result.error);
     }
 }));
 
 app.post('/api/checkout', (req, res) => {
-    // If we reach here, math is verified!
-    const orderId = 'ORD-' + Date.now();
-    
+    // If we reach here, the checkout verified.
     res.json({
-        status: 'completed',
-        orderId,
-        verified: true
+        status: 'accepted',
+        orderId: 'ORD-' + Date.now(),
+        verified: res.get('X-QWED-Verified') === 'true'
     });
 });
 
-// Error handler
-app.use((err, req, res, next) => {
-    console.error('Checkout error:', err);
-    res.status(500).json({ error: 'internal_error' });
+// Not in verifyPaths: this route takes items and works out totals itself
+app.post('/api/basket/items', (req, res) => {
+    res.status(201).json({ added: req.body.id });
 });
 
 app.listen(3000, () => {
     console.log('Commerce API running on port 3000');
-    console.log('QWED-UCP verification enabled');
 });
 ```
+
+A request to `/api/checkout` must carry the whole checkout:
+
+```json
+{
+  "ucp": { "version": "2026-08-25" },
+  "currency": "USD",
+  "status": "ready_for_complete",
+  "tax_rate": 0.0825,
+  "line_items": [{ "id": "bouquet", "quantity": 1, "item": { "price": 10000 } }],
+  "totals": [
+    { "type": "subtotal", "amount": 10000 },
+    { "type": "tax", "amount": 825 },
+    { "type": "total", "amount": 10825 }
+  ]
+}
+```
+
+With a total of `10826`, the middleware answers 422 with `Total mismatch: expected 10825, got 10826 (diff: 1)`. The 422 body is fixed; use `onFailed` to log or count failures. The `/api/basket/items` route is left out of `verifyPaths` because its requests carry no totals. See [Express.js middleware](/ucp/middleware-express).
 
 ---
 
@@ -314,53 +334,82 @@ app.listen(3000, () => {
 ### Unit tests for guards
 
 ```python
-import pytest
-from decimal import Decimal
-from qwed_ucp import UCPVerifier
 from qwed_ucp.guards import MoneyGuard, LineItemsGuard
+
+UCP = {"version": "2026-08-25"}
 
 class TestMoneyGuard:
     def test_correct_total(self):
-        guard = MoneyGuard()
-        result = guard.verify({
+        result = MoneyGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
+            "discount_rate": 0.10,       # a discount needs its basis
+            "tax_rate": 0.0825,          # so does tax
+            "tax_basis": "subtotal_after_discount",
             "totals": [
-                {"type": "subtotal", "amount": 100.00},
-                {"type": "discount", "amount": 10.00},
-                {"type": "tax", "amount": 8.25},
-                {"type": "total", "amount": 98.25}
+                {"type": "subtotal", "amount": 10000},
+                {"type": "discount", "amount": -1000},
+                {"type": "tax", "amount": 743},
+                {"type": "total", "amount": 9743}
             ]
         })
         assert result.verified is True
 
     def test_wrong_total(self):
-        guard = MoneyGuard()
-        result = guard.verify({
+        result = MoneyGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
             "totals": [
-                {"type": "subtotal", "amount": 100.00},
-                {"type": "total", "amount": 99.00}  # Should be 100!
+                {"type": "subtotal", "amount": 10000},
+                {"type": "total", "amount": 9900}  # Should be 10000
             ]
         })
         assert result.verified is False
         assert "mismatch" in result.error.lower()
 
+    def test_off_by_one_cent(self):
+        result = MoneyGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
+            "totals": [
+                {"type": "subtotal", "amount": 10000},
+                {"type": "total", "amount": 10001}  # No tolerance
+            ]
+        })
+        assert result.verified is False
+
+    def test_tax_without_basis(self):
+        result = MoneyGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
+            "totals": [
+                {"type": "subtotal", "amount": 10000},
+                {"type": "tax", "amount": 825},     # no tax_rate or tax_lines
+                {"type": "total", "amount": 10825}
+            ]
+        })
+        assert result.verified is False
+
 class TestLineItemsGuard:
     def test_correct_line_math(self):
-        guard = LineItemsGuard()
-        result = guard.verify({
+        result = LineItemsGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
             "line_items": [
-                {"quantity": 2, "item": {"price": 25.00}}
+                {"id": "widget", "quantity": 2, "item": {"price": 2500}}
             ],
-            "totals": [{"type": "subtotal", "amount": 50.00}]
+            "totals": [{"type": "subtotal", "amount": 5000}]
         })
         assert result.verified is True
 
     def test_quantity_price_mismatch(self):
-        guard = LineItemsGuard()
-        result = guard.verify({
+        result = LineItemsGuard().verify({
+            "ucp": UCP,
+            "currency": "USD",
             "line_items": [
-                {"quantity": 2, "item": {"price": 25.00}}
+                {"id": "widget", "quantity": 2, "item": {"price": 2500}}
             ],
-            "totals": [{"type": "subtotal", "amount": 60.00}]  # Wrong!
+            "totals": [{"type": "subtotal", "amount": 6000}]  # Wrong
         })
         assert result.verified is False
 ```
@@ -372,40 +421,48 @@ class TestLineItemsGuard:
 ### 1. Always verify before payment
 
 ```python
-# Good: Verify first
+# Good: verify first
 if verifier.verify_checkout(checkout).verified:
     process_payment(checkout)
 else:
-    log_error_and_retry()
+    refuse_checkout(checkout)
 
-# Bad: Process without verification
-process_payment(checkout)  # Could have wrong totals!
+# Bad: process without verification
+process_payment(checkout)  # Could have wrong totals
 ```
 
 ### 2. Use middleware in production
 
-Middleware catches errors automatically:
+The middleware checks every checkout request before your handler runs:
+
 ```python
-# Instead of manual verification everywhere...
 app.add_middleware(QWEDUCPMiddleware)
 ```
 
 ### 3. Log verification failures
 
 ```python
+import logging
+
+logger = logging.getLogger("checkout")
+
 result = verifier.verify_checkout(checkout)
 if not result.verified:
-    logger.error(f"Verification failed: {result.error}")
-    logger.error(f"Failed guard: {result.failed_guard}")
-    logger.error(f"Checkout data: {checkout}")
+    failed = [g.guard_name for g in result.guards if not g.verified]
+    logger.error("Verification failed: %s", result.error)
+    logger.error("Failed guards: %s", failed)
 ```
 
-### 4. Set appropriate tolerance
+### 4. Round computed amounts once, then add them up
+
+There is no tolerance setting. The money guards compare every claimed amount exactly and never round a claim. Work out each component, round it once to whole minor units, and add the rounded parts to get the total:
 
 ```python
-# For most currencies: $0.01 tolerance
-verifier = UCPVerifier(tolerance=Decimal("0.01"))
+from decimal import Decimal, ROUND_HALF_UP
 
-# For high-precision applications: stricter
-verifier = UCPVerifier(tolerance=Decimal("0.001"))
+subtotal = 11697                                                          # cents
+tax = int((subtotal * Decimal("0.0825")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))  # 965
+total = subtotal + tax                                                    # 12662
 ```
+
+QWED-UCP rounds half up by default. Pass `rounding_mode` to `UCPVerifier` if you round another way. See [Currency precision](/ucp/guards#currency-precision).
