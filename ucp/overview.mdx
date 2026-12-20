@@ -114,7 +114,7 @@ pip install qwed-ucp
 ### Node.js (npm)
 
 ```bash
-npm install qwed-ucp-middleware
+npm install qwed-ucp
 ```
 
 ---
@@ -128,43 +128,48 @@ from qwed_ucp import UCPVerifier
 
 verifier = UCPVerifier()
 
-# Verify a checkout
+# Amounts are integers in the currency's minor units (cents for USD),
+# as UCP 2026-08-25 defines them. A discount is negative.
 result = verifier.verify_checkout({
+    "ucp": {"version": "2026-08-25"},
     "currency": "USD",
     "status": "ready_for_complete",
+    "discount_rate": 0.10,
+    "tax_rate": 0.0825,
+    "tax_basis": "subtotal_after_discount",
     "line_items": [
-        {"id": "roses", "quantity": 2, "item": {"price": 35.00}},
-        {"id": "vase", "quantity": 1, "item": {"price": 15.00}}
+        {"id": "roses", "quantity": 2, "item": {"price": 3500}},
+        {"id": "vase", "quantity": 1, "item": {"price": 1500}}
     ],
     "totals": [
-        {"type": "subtotal", "amount": 85.00},  # 2×35 + 1×15 = 85 ✓
-        {"type": "discount", "amount": 8.50},   # 10% off
-        {"type": "tax", "amount": 6.29},        # 8.2% tax on $76.50
-        {"type": "total", "amount": 82.79}      # 85 - 8.50 + 6.29 = 82.79 ✓
+        {"type": "subtotal", "amount": 8500},   # 2 × 3500 + 1500
+        {"type": "discount", "amount": -850},   # 10% of 8500
+        {"type": "tax", "amount": 631},         # 8.25% of 7650, rounded half up
+        {"type": "total", "amount": 8281}       # 8500 - 850 + 631
     ]
 })
 
 if result.verified:
-    print("✅ Checkout verified! Safe to proceed to payment.")
+    print("Checkout verified")
 else:
-    print(f"❌ Verification failed: {result.error}")
-    print(f"   Guard: {result.failed_guard}")
+    print(f"Verification failed ({result.status.value}): {result.error}")
 ```
 
 ### Middleware integration (FastAPI)
 
 ```python
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from qwed_ucp.middleware.fastapi import QWEDUCPMiddleware
 
 app = FastAPI()
 
-# Add QWED-UCP middleware - automatically verifies all /checkout endpoints
+# Verifies POST, PUT and PATCH requests to /checkout-sessions, /checkout,
+# /cart and /payment, and answers 422 for a checkout that fails
 app.add_middleware(QWEDUCPMiddleware)
 
 @app.post("/checkout")
-async def checkout(request: CheckoutRequest):
-    # If we get here, QWED-UCP already verified the math!
+async def checkout(request: Request):
+    checkout = await request.json()  # QWED-UCP has verified it
     return {"status": "completed", "order_id": "ORD-123"}
 ```
 
@@ -172,17 +177,21 @@ async def checkout(request: CheckoutRequest):
 
 ```javascript
 const express = require('express');
-const { createQWEDUCPMiddleware } = require('qwed-ucp-middleware');
+const { createQWEDUCPMiddleware } = require('qwed-ucp');
 
 const app = express();
+app.use(express.json()); // the middleware reads req.body
 
-// Add QWED-UCP middleware
-app.use('/checkout', createQWEDUCPMiddleware());
+// Verifies POST, PUT and PATCH requests to /checkout-sessions, /checkout,
+// /cart and /payment, and answers 422 for a checkout that fails
+app.use(createQWEDUCPMiddleware());
 
 app.post('/checkout', (req, res) => {
-    // If we get here, QWED-UCP already verified the math!
+    // QWED-UCP has verified req.body
     res.json({ status: 'completed', orderId: 'ORD-123' });
 });
+
+app.listen(3000);
 ```
 
 ---
@@ -210,7 +219,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Verify UCP checkouts
-        uses: QWED-AI/qwed-ucp@v0.6.1
+        uses: QWED-AI/qwed-ucp@v0.8.0
         with:
           transaction-file: tests/checkouts.json
 ```
@@ -220,38 +229,41 @@ jobs:
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
 | `transaction-file` | Path inside the repository to a JSON file of checkouts | Yes | None |
-| `amount-format` | Releases after v0.6.1: `minor` or `decimal` (deprecated in releases after v0.7.1, to be removed in 1.0.0) | No | `minor` |
-| `spec-version` | Releases after v0.6.1: the UCP version read in the minor format, `2026-08-25` or `2026-04-08` | No | `2026-08-25` |
-| `rounding-mode` | Releases after v0.6.1: `half_up`, `half_even`, `down` or `up` | No | `half_up` |
+| `amount-format` | From v0.7.0: `minor` or `decimal`. `decimal` is deprecated from v0.8.0 and planned for removal in 1.0.0 | No | `minor` |
+| `spec-version` | From v0.7.0: the UCP version read in the minor format, `2026-08-25` or `2026-04-08` | No | `2026-08-25` |
+| `rounding-mode` | From v0.7.0: `half_up`, `half_even`, `down` or `up` | No | `half_up` |
 
-The `v0.6.1` pin takes only `transaction-file`. In releases after v0.6.1, an unknown value, or a value that holds only whitespace, fails the step with exit code 1, and the job summary prints the reading context. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
+Up to v0.6.1, the Action takes only `transaction-file`. From v0.7.0, an unknown value, or a value that holds only whitespace, fails the step with exit code 1, and the job summary prints the reading context. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ### Transaction file
 
-The file holds one UCP checkout object, or a list of them. This sample writes amounts in decimal major units, which `v0.6.1` reads. Releases after v0.6.1 read minor units by default, so the same checkout is written with `10000`, `825` and `10825` and with the price in `item.price`. In releases after v0.7.0, it must also declare `"ucp": {"version": "2026-08-25"}`:
+The file holds one UCP checkout object, or a list of them. From v0.7.0, the Action reads amounts as integers in the currency's minor units by default, and from v0.7.1 each checkout must declare `ucp.version` and have `line_items`:
 
 ```json
 [
   {
     "id": "order-1001",
+    "ucp": {"version": "2026-08-25"},
     "currency": "USD",
     "status": "ready_for_complete",
     "tax_rate": 0.0825,
-    "line_items": [{"id": "bouquet_roses", "quantity": 1, "price": 100.00}],
+    "line_items": [{"id": "bouquet_roses", "quantity": 1, "item": {"price": 10000}}],
     "totals": [
-      {"type": "subtotal", "amount": 100.00},
-      {"type": "tax", "amount": 8.25},
-      {"type": "total", "amount": 108.25}
+      {"type": "subtotal", "amount": 10000},
+      {"type": "tax", "amount": 825},
+      {"type": "total", "amount": 10825}
     ]
   }
 ]
 ```
 
+Up to v0.6.1, the Action read decimal major units (`100.00`, `8.25`, `108.25`) with the price at `price`.
+
 `id` is optional and only labels the checkout in the output. Without it, the action labels the checkout `TXN_<index>`. When you give `id`, it must be a string or a number: `null` or an object stops the run with exit code 1.
 
 ### What gets verified
 
-The action runs `UCPVerifier.verify_checkout()` on each checkout. At `v0.6.1`, that runs the Money, State, Structure (schema) and Line Items guards. Up to v0.5.0 it ran the first three. The standalone guards, such as the Discount, Refund, Tip and Fee guards, do not run.
+The action runs `UCPVerifier.verify_checkout()` on each checkout. From v0.6.0, that runs the Money, State, Structure (schema) and Line Items guards. Up to v0.5.0 it ran the first three. The standalone guards, such as the Discount, Refund, Tip and Fee guards, do not run.
 
 ### Exit codes
 
@@ -267,7 +279,7 @@ The step fails with exit code 1 when:
 - The file, or an entry in its list, is not a JSON object (for example `null`, `0`, `""`, `false` or `[[]]`)
 
 <Warning>
-An empty list (`[]`) gives a different result depending on the release. From v0.6.1, including the `v0.6.1` pin above, an empty list fails the step with exit code 1. The action prints `No transactions to verify: the file holds an empty list.` and writes `No transactions verified` to the job summary. From v0.2.0 to v0.6.0, the step exits 0 for an empty list although it checked nothing, so if you pin one of those releases, make sure the file holds your checkouts.
+An empty list (`[]`) gives a different result depending on the release. From v0.6.1, including the `v0.8.0` pin above, an empty list fails the step with exit code 1. The action prints `No transactions to verify: the file holds an empty list.` and writes `No transactions verified` to the job summary. From v0.2.0 to v0.6.0, the step exits 0 for an empty list although it checked nothing, so if you pin one of those releases, make sure the file holds your checkouts.
 </Warning>
 
 The action writes each failed checkout, with its reason, to the job summary.
@@ -279,7 +291,7 @@ The action writes each failed checkout, with its reason, to the job summary.
 ID                   | Status     | Error
 ------------------------------------------------------------
 order-1001           | ✅ PASS     | -
-order-1002           | 🛑 FAIL     | Total mismatch: expected 108.25, got 108.26 (diff: 0.01)
+order-1002           | 🛑 FAIL     | Total mismatch: expected 10825, got 10826 (diff: 1)
 
 ❌ Audit Failed: Blocked 1 illegal transactions.
 ```
@@ -299,39 +311,28 @@ When every checkout verifies, the last line reads `✅ Audit Passed: All transac
 | Currency format invalid | Payment gateway rejects | ✅ Caught at middleware |
 | State transition invalid | Order stuck in limbo | ✅ Proper error message |
 
-### ROI calculation
-
-For a platform processing **100M transactions/year**:
-- **Error rate** without verification: ~0.1%
-- **Errors per year**: 100,000 transactions
-- **Average error cost**: $6.39 (dispute handling + refunds)
-- **Potential loss**: **$638,700/year**
-
-QWED-UCP catches these errors **before they become expensive problems**.
-
 ---
 
 ## Configuration
 
-### Environment variables
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `QWED_UCP_STRICT` | Fail on any schema mismatch | `true` |
-| `QWED_UCP_LOG_LEVEL` | Logging level | `INFO` |
-| `QWED_UCP_TOLERANCE` | Tolerance for rounding (cents) | `0.01` |
-
-### Custom guard configuration
+The checks read no environment variables. Pass the options to `UCPVerifier`, to a guard or to the middleware. Only the [Attestation Guard](/ucp/guards#10-attestation-guard) reads one: `QWED_ATTESTATION_SECRET`, its signing secret.
 
 ```python
-from qwed_ucp import UCPVerifier, MoneyGuard
+from qwed_ucp import UCPVerifier
 
-# Custom tolerance for floating-point errors
 verifier = UCPVerifier(
-    money_guard=MoneyGuard(tolerance=0.02),  # $0.02 tolerance
-    strict_mode=False  # Allow minor schema violations
+    strict_mode=True,          # the default
+    rounding_mode="half_even", # how a computed amount, such as tax, is rounded
 )
 ```
+
+| Option | Values | Default |
+|--------|--------|---------|
+| `amount_format` | `"minor"`, or `"decimal"` (deprecated from v0.8.0) | `"minor"` |
+| `spec_version` | `"2026-08-25"` or `"2026-04-08"` | `"2026-08-25"` |
+| `rounding_mode` | `"half_up"`, `"half_even"`, `"down"` or `"up"` | `"half_up"` |
+
+There is no tolerance: QWED-UCP never rounds a claimed amount, and it rounds a computed amount once. An unknown value raises `ValueError`. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ---
 
@@ -349,5 +350,5 @@ verifier = UCPVerifier(
 
 - **GitHub:** [QWED-AI/qwed-ucp](https://github.com/QWED-AI/qwed-ucp)
 - **PyPI:** [qwed-ucp](https://pypi.org/project/qwed-ucp/)
-- **npm:** [qwed-ucp-middleware](https://www.npmjs.com/package/qwed-ucp-middleware)
+- **npm:** [qwed-ucp](https://www.npmjs.com/package/qwed-ucp)
 - **UCP Protocol:** [developers.google.com/commerce/ucp](https://developers.google.com/commerce/ucp)

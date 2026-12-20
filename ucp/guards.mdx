@@ -8,14 +8,14 @@ description: "Reference for QWED UCP guards including Money Guard, State Guard, 
 QWED-UCP includes **10 verification guards** that validate different aspects of UCP checkout data.
 
 <Note>
-The examples on this page write amounts in decimal major units (`108.25`), the format qwed-ucp 0.6.1 reads. Releases after v0.6.1 read minor units by default. See [Amount format, UCP version and rounding](#amount-format-ucp-version-and-rounding).
+The checkouts on this page write amounts as integers in the currency's minor units (`10825` for $108.25), the default from v0.7.0, and declare `ucp.version`, which v0.7.1 and later require. Up to v0.6.1, qwed-ucp read decimal major units (`108.25`). See [Amount format, UCP version and rounding](#amount-format-ucp-version-and-rounding).
 </Note>
 
 ---
 
 ## Amount format, UCP version and rounding
 
-In releases after v0.6.1, qwed-ucp reads a checkout the way the UCP checkout specification defines it: every amount is a signed integer in the currency's minor units. `10825` is 108.25 USD, `1235` is 1.235 KWD, and `1000` is 1000 JPY. Three options set how amounts are read. They come from your configuration, never from the checkout:
+From v0.7.0, qwed-ucp reads a checkout the way the UCP checkout specification defines it: every amount is a signed integer in the currency's minor units. `10825` is 108.25 USD, `1235` is 1.235 KWD, and `1000` is 1000 JPY. Three options set how amounts are read. They come from your configuration, never from the checkout:
 
 | Option | Python | Express | GitHub Action input | Values | Default |
 |--------|--------|---------|---------------------|--------|---------|
@@ -45,9 +45,9 @@ In the minor format (the default), the guards apply these rules:
 - **Types.** A checkout has exactly one `subtotal` and one `total`. Other types may repeat, and their amounts are added up. Types are compared exactly, so `"Discount"` or `"discount "` is a business-defined type. A business-defined type (such as `service_charge`) needs `display_text`, and is `UNVERIFIABLE` because the guards have no basis to check it against.
 - **Sums.** An entry's `lines` must add up to its amount, and every entry other than `total`, with its sign, must add up to `total`.
 - **Bases.** Each discount and charge is still checked against a basis you supply, as described in [What each amount is checked against](#what-each-amount-is-checked-against). In the minor format, `discounts.applied` is split between `discount` and `items_discount` by the member each allocation path selects, and the line items' own `items_discount` must agree with the checkout's.
-- **Line items.** A line is `item.price × quantity × 10^-scale`, where `scale` is `item.quantity_unit.scale` (from UCP 2026-08-25), rounded once. A 2026-04-08 checkout with a `quantity_unit` is `UNVERIFIABLE`. In a line's own `totals`, only `subtotal`, `items_discount` and `total` are checked, and any other entry is `UNVERIFIABLE`. A line with only a top-level `price`, the shape v0.6.1 reads, is `UNVERIFIABLE`. In releases after v0.7.0, a checkout with no `line_items` (or `"line_items": null`) is `FAILED` with `line_items is required: the subtotal has no basis`; v0.7.0 returned `VERIFIED` for it. An empty list still adds up to 0.
+- **Line items.** A line is `item.price × quantity × 10^-scale`, where `scale` is `item.quantity_unit.scale` (from UCP 2026-08-25), rounded once. A 2026-04-08 checkout with a `quantity_unit` is `UNVERIFIABLE`. In a line's own `totals`, only `subtotal`, `items_discount` and `total` are checked, and any other entry is `UNVERIFIABLE`. A line with only a top-level `price`, the shape v0.6.1 reads, is `UNVERIFIABLE`. From v0.7.1, a checkout with no `line_items` (or `"line_items": null`) is `FAILED` with `line_items is required: the subtotal has no basis`; v0.7.0 returned `VERIFIED` for it. An empty list still adds up to 0.
 - **Status.** The status must be one of the six UCP statuses, compared exactly: `incomplete`, `requires_escalation`, `ready_for_complete`, `complete_in_progress`, `completed` and `canceled`. `completed` needs an `order`, `requires_escalation` needs a `continue_url`, and `complete_in_progress` must have no `order` key at all. A missing status, `cancelled` or `failed` is `FAILED`. `StateGuard.verify_transition` uses the UCP checkout lifecycle.
-- **Version.** A checkout's `ucp.version` must be the configured `spec_version`. Another supported version, or an unknown one, is `UNVERIFIABLE`. A malformed one (such as `2026-1-23`, a number, or a `ucp` that is not an object) is `FAILED`. In releases after v0.7.0, a checkout that declares no version (no `ucp`, `"ucp": null`, `"ucp": {}`, or no or `null` `ucp.version`) is `UNVERIFIABLE` too, with `payload declares no ucp.version; this verifier reads UCP <spec_version>`. In v0.7.0, such a checkout was read as the configured version. UCP 2026-01-11 and 2026-01-23, which wrote discounts as positive amounts, are not supported.
+- **Version.** A checkout's `ucp.version` must be the configured `spec_version`. Another supported version, or an unknown one, is `UNVERIFIABLE`. A malformed one (such as `2026-1-23`, a number, or a `ucp` that is not an object) is `FAILED`. From v0.7.1, a checkout that declares no version (no `ucp`, `"ucp": null`, `"ucp": {}`, or no or `null` `ucp.version`) is `UNVERIFIABLE` too, with `payload declares no ucp.version; this verifier reads UCP <spec_version>`. In v0.7.0, such a checkout was read as the configured version. UCP 2026-01-11 and 2026-01-23, which wrote discounts as positive amounts, are not supported.
 
 ### Decimal format
 
@@ -62,17 +62,17 @@ A `Decimal` amount passed from Python is not held to the length and exponent bou
 The standalone Currency, Discount, Fee, Refund and Tip guards take no `rounding_mode`, and still round half up.
 
 <Warning>
-**The decimal format is deprecated in releases after v0.7.1**, and qwed-ucp plans to remove it in 1.0.0. Verdicts do not change. In Python, asking for it in any way (`UCPVerifier`, `ReadingContext`, the guards, `AttestationGuard`, `UCPVerifier(context=...)` or `QWEDUCPMiddleware`) issues a `DeprecationWarning`: `amount_format='decimal' is deprecated since qwed-ucp 0.8.0 and is to be removed in 1.0.0: send amounts in minor units, as UCP defines them (amount_format='minor', the default)`. One `UCPVerifier` warns once, not once per guard. The warning names your own line, except for `QWEDUCPMiddleware`: Starlette builds the middleware on the first request, so its warning names a FastAPI or Starlette line. Rebuilding a context from a recorded result does not warn. In Express, `amountFormat: 'decimal'` emits a `DeprecationWarning` with code `QWED_UCP_DECIMAL_FORMAT` once per process. The middleware factory warns only after all its options pass validation.
+**The decimal format is deprecated from v0.8.0**, and qwed-ucp plans to remove it in 1.0.0. Verdicts do not change. In Python, asking for it in any way (`UCPVerifier`, `ReadingContext`, the guards, `AttestationGuard`, `UCPVerifier(context=...)` or `QWEDUCPMiddleware`) issues a `DeprecationWarning`: `amount_format='decimal' is deprecated since qwed-ucp 0.8.0 and is to be removed in 1.0.0: send amounts in minor units, as UCP defines them (amount_format='minor', the default)`. One `UCPVerifier` warns once, not once per guard. The warning names your own line, except for `QWEDUCPMiddleware`: Starlette builds the middleware on the first request, so its warning names a FastAPI or Starlette line. Rebuilding a context from a recorded result does not warn. In Express, `amountFormat: 'decimal'` emits a `DeprecationWarning` with code `QWED_UCP_DECIMAL_FORMAT` once per process. The middleware factory warns only after all its options pass validation.
 </Warning>
 
 <Warning>
-**Upgrading to releases after v0.6.1.** Before: v0.6.1 read amounts as positive decimal major units (`"amount": 108.25`), refused negative discounts, and read a line's top-level `price`. After: a decimal checkout no longer verifies by default.
+**Upgrading to releases from v0.7.0.** Before: v0.6.1 read amounts as positive decimal major units (`"amount": 108.25`), refused negative discounts, and read a line's top-level `price`. After: a decimal checkout no longer verifies by default.
 
 1. Convert amounts to minor units (`108.25` USD becomes `10825`, `1.235` KWD becomes `1235`), write discounts as negative amounts, and give each line item its price in `item.price`.
 2. For checkouts tagged `ucp.version` 2026-04-08, set `spec_version="2026-04-08"`, or they are `UNVERIFIABLE`.
-3. In releases after v0.7.0, declare the version on every minor-format checkout, such as `"ucp": {"version": "2026-08-25"}` (the configured `spec_version`), and always send `line_items`. A checkout without them is `UNVERIFIABLE` or `FAILED`.
+3. From v0.7.1, declare the version on every minor-format checkout, such as `"ucp": {"version": "2026-08-25"}` (the configured `spec_version`), and always send `line_items`. A checkout without them is `UNVERIFIABLE` or `FAILED`.
 4. Use the UCP statuses: `canceled`, not `cancelled`. `failed` is no longer a status, and a checkout must have one.
-5. To keep the old reading for now, pass `amount_format="decimal"`, which is deprecated in releases after v0.7.1. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
+5. To keep the old reading for now, pass `amount_format="decimal"`, which is deprecated from v0.8.0. A decimal checkout that carries a `ucp.version` is then `UNVERIFIABLE`, so drop the tag or convert the amounts.
 6. Upgrade the services that check attestation tokens together with the ones that issue them. See [Attestation guard](#10-attestation-guard).
 </Warning>
 
@@ -93,18 +93,19 @@ from qwed_ucp.guards import MoneyGuard
 
 guard = MoneyGuard()
 result = guard.verify({
+    "ucp": {"version": "2026-08-25"},
     "currency": "USD",
     "tax_rate": 0.0825,  # basis for the tax: 8.25% of the subtotal
     "totals": [
-        {"type": "subtotal", "amount": 100.00},
-        {"type": "tax", "amount": 8.25},
-        {"type": "total", "amount": 108.25}
+        {"type": "subtotal", "amount": 10000},
+        {"type": "tax", "amount": 825},
+        {"type": "total", "amount": 10825}
     ]
 })
 print(result.verified)  # True
 ```
 
-With `"tax": 8.00` the same checkout is `FAILED`, because 8.25% of 100.00 is 8.25. Without `tax_rate` it is `UNVERIFIABLE`.
+With a tax of `800` the same checkout is `FAILED`, because 8.25% of 10000 is 825. Without `tax_rate` it is `UNVERIFIABLE`.
 
 ### Currency precision
 
@@ -135,7 +136,7 @@ From qwed-ucp 0.6.0, the Money guard works out every discount, fulfillment, tax 
 
 - Every basis you give is checked. For example, a checkout with both `tax_rate` and `tax_lines` must agree with both.
 - Rates are fractions from 0 to 1: `0.0825` is 8.25%. A rate outside that range, or one that is not a number (such as `10`, `"8.25%"` or `"yes"`), is `UNVERIFIABLE`.
-- In releases after v0.6.1, a rate given as text or a number (`tax_rate`, `discount_rate` or a rate in tax lines, in either amount format) is also `UNVERIFIABLE` when its text is longer than 64 characters, or when it is written with an exponent beyond ±64. The guards check the length before they parse the text, so leading zeros and a sign count, and they read the exponent as written: `"0.5e-64"` is read, while `"1e-65"` and `"10000000000e-65"` are refused. A `Decimal` rate, which only a Python caller can pass, keeps the v0.6.1 check instead: it is `UNVERIFIABLE` with more than 64 digits or an exponent beyond ±64 after `Decimal` normalises it. In v0.6.1, every rate was checked that way, so `"0.5e-64"` was `UNVERIFIABLE`.
+- From v0.7.0, a rate given as text or a number (`tax_rate`, `discount_rate` or a rate in tax lines, in either amount format) is also `UNVERIFIABLE` when its text is longer than 64 characters, or when it is written with an exponent beyond ±64. The guards check the length before they parse the text, so leading zeros and a sign count, and they read the exponent as written: `"0.5e-64"` is read, while `"1e-65"` and `"10000000000e-65"` are refused. A `Decimal` rate, which only a Python caller can pass, keeps the v0.6.1 check instead: it is `UNVERIFIABLE` with more than 64 digits or an exponent beyond ±64 after `Decimal` normalises it. In v0.6.1, every rate was checked that way, so `"0.5e-64"` was `UNVERIFIABLE`.
 - A discount can never exceed the subtotal.
 - Fields that describe a component without an amount, such as `discount_code`, `fee_type`, `fulfillment_method`, `shipping_address`, `delivery` and `tax_details`, prove nothing on their own.
 
@@ -156,7 +157,7 @@ From qwed-ucp 0.6.0, the Money guard works out every discount, fulfillment, tax 
 
 ### Valid transitions
 
-In the minor format (the default in releases after v0.6.1), `verify_transition` follows the UCP checkout lifecycle. A status may also stay as it is, and `completed` and `canceled` are terminal:
+In the minor format (the default from v0.7.0), `verify_transition` follows the UCP checkout lifecycle. A status may also stay as it is, and `completed` and `canceled` are terminal:
 
 | From | Valid next statuses |
 |------|---------------------|
@@ -216,7 +217,7 @@ result = guard.verify(checkout_data)
 - Correct types (string, number, array)
 - Valid enum values (status, total types)
 
-In releases after v0.7.1, the Structure guard also refuses a currency that is not exactly three capital letters, such as `"USD\n"`, and `"currency": null`.
+From v0.8.0, the Structure guard also refuses a currency that is not exactly three capital letters, such as `"USD\n"`, and `"currency": null`.
 
 ---
 
@@ -231,12 +232,15 @@ from qwed_ucp.guards import LineItemsGuard
 
 guard = LineItemsGuard()
 result = guard.verify({
+    "ucp": {"version": "2026-08-25"},
+    "currency": "USD",
     "line_items": [
-        {"id": "roses", "quantity": 2, "item": {"price": 35.00}},
-        {"id": "pot", "quantity": 1, "item": {"price": 15.00}}
+        {"id": "roses", "quantity": 2, "item": {"price": 3500}},
+        {"id": "pot", "quantity": 1, "item": {"price": 1500}}
     ],
-    "totals": [{"type": "subtotal", "amount": 85.00}]  # 2×35 + 1×15 = 85 ✓
+    "totals": [{"type": "subtotal", "amount": 8500}]  # 2 × 3500 + 1500
 })
+print(result.verified)  # True
 ```
 
 ### Checks
@@ -502,14 +506,14 @@ The `currency` argument of `FeeGuard`, `TipGuard`, `DiscountGuard` and `RefundGu
 **Generates cryptographic proofs (JWTs) for verification results.**
 
 <Note>
-In releases after v0.6.1, every token records the reading context it was issued in, and its issuer is `qwed-ucp-attestation/v2`. `verify_attestation` refuses a token with no context or with another context. A v0.6.1 reader refuses these tokens with `Invalid issuer`, and a newer reader refuses v0.6.1 tokens, so upgrade the services that issue tokens and the ones that check them together. `AttestationGuard` raises `ValueError` when you give it a verifier that reads amounts in another context. `create_receipt` records the context too.
+From v0.7.0, every token records the reading context it was issued in, and its issuer is `qwed-ucp-attestation/v2`. `verify_attestation` refuses a token with no context or with another context. A v0.6.1 reader refuses these tokens with `Invalid issuer`, and a newer reader refuses v0.6.1 tokens, so upgrade the services that issue tokens and the ones that check them together. `AttestationGuard` raises `ValueError` when you give it a verifier that reads amounts in another context. `create_receipt` records the context too.
 </Note>
 
 <Warning>
-**v3 tokens in releases after v0.7.1.** Before: up to v0.7.1, tokens had the issuer `qwed-ucp-attestation/v2`, a `checkout_hash` that was the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`, and fixed `engine` and `verification_mode` claims. After: the issuer is `qwed-ucp-attestation/v3`, `checkout_hash` is `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON, and a `verification_context` claim (`spec_version` `"1.0"` and the document's `proof_ref`) replaces `engine` and `verification_mode`. `verify_attestation` refuses v2 tokens, and refuses a token without an exact `verification_context` claim with `Attestation names no Verification Context document`. A v2 reader refuses v3 tokens. Upgrade the services that issue tokens and the ones that check them together.
+**v3 tokens from v0.8.0.** Before: up to v0.7.1, tokens had the issuer `qwed-ucp-attestation/v2`, a `checkout_hash` that was the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`, and fixed `engine` and `verification_mode` claims. After: the issuer is `qwed-ucp-attestation/v3`, `checkout_hash` is `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON, and a `verification_context` claim (`spec_version` `"1.0"` and the document's `proof_ref`) replaces `engine` and `verification_mode`. `verify_attestation` refuses v2 tokens, and refuses a token without an exact `verification_context` claim with `Attestation names no Verification Context document`. A v2 reader refuses v3 tokens. Upgrade the services that issue tokens and the ones that check them together.
 </Warning>
 
-In releases after v0.7.1, `sign_checkout` signs only when the verifier's [Verification Context document](#verification-context-document) admits the checkout and names this checkout. A custom verifier must return a result as `UCPVerifier.verify_checkout` records it: its context, its four guards in order, and the checkout's hash. A wrapper that returns `UCPVerifier`'s result works. A checkout that holds any number beyond ±2**53 is not signed. Key order does not change the hash, and `100` and `100.0`, or `0` and `-0.0`, hash alike.
+From v0.8.0, `sign_checkout` signs only when the verifier's [Verification Context document](#verification-context-document) admits the checkout and names this checkout. A custom verifier must return a result as `UCPVerifier.verify_checkout` records it: its context, its four guards in order, and the checkout's hash. A wrapper that returns `UCPVerifier`'s result works. A checkout that holds any number beyond ±2**53 is not signed. Key order does not change the hash, and `100` and `100.0`, or `0` and `-0.0`, hash alike.
 
 ### Usage - sign a checkout
 
@@ -533,14 +537,15 @@ request_nonce = str(uuid.uuid4())
 
 # A checkout UCPVerifier verifies (tax and line items carry their basis)
 checkout = {
+    "ucp": {"version": "2026-08-25"},
     "currency": "USD",
     "status": "incomplete",
     "tax_rate": 0.0825,
-    "line_items": [{"id": "bouquet_roses", "quantity": 1, "price": 100.00}],
+    "line_items": [{"id": "bouquet_roses", "quantity": 1, "item": {"price": 10000}}],
     "totals": [
-        {"type": "subtotal", "amount": 100.00},
-        {"type": "tax", "amount": 8.25},
-        {"type": "total", "amount": 108.25},
+        {"type": "subtotal", "amount": 10000},
+        {"type": "tax", "amount": 825},
+        {"type": "total", "amount": 10825},
     ],
 }
 
@@ -691,21 +696,21 @@ print(receipt["receipt_id"])              # "QWED-<attestation-id-uppercase>"
 print(receipt["attestation_id"])          # Matches the JWT `jti`
 print(receipt["transaction_attempt_id"])  # Same value passed to sign_checkout
 print(receipt["verified"])                # True only when the guard's verifier verifies the checkout
-print(receipt["engine"])                  # "QWED-Deterministic-v1" up to v0.7.1
+print(receipt["verification_context"] is not None)  # True: the Verification Context document, from v0.8.0
 ```
 
-In releases after v0.7.1, the receipt carries `verification_context`, the verifier's Verification Context document, in place of `engine` and `verification_mode`. Its admission agrees with the receipt: an `ADMIT` document when the receipt is verified, and the `DENY` document for a checkout that fails. `verification_context` is `None` only when no document agrees with the receipt: you marked the result failed, the verifier read another context, or its document names another checkout.
+From v0.8.0, the receipt carries `verification_context`, the verifier's Verification Context document, in place of `engine` and `verification_mode`. Its admission agrees with the receipt: an `ADMIT` document when the receipt is verified, and the `DENY` document for a checkout that fails. `verification_context` is `None` only when no document agrees with the receipt: you marked the result failed, the verifier read another context, or its document names another checkout.
 
 ### JWT payload fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `iss` | `string` | `"qwed-ucp-attestation"` up to v0.6.1, `"qwed-ucp-attestation/v2"` in v0.7.0 and v0.7.1, and `"qwed-ucp-attestation/v3"` in releases after v0.7.1 |
-| `context` | `object` | In releases after v0.6.1: the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`) the checkout was verified in |
+| `iss` | `string` | `"qwed-ucp-attestation"` up to v0.6.1, `"qwed-ucp-attestation/v2"` in v0.7.0 and v0.7.1, and `"qwed-ucp-attestation/v3"` from v0.8.0 |
+| `context` | `object` | From v0.7.0: the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`) the checkout was verified in |
 | `jti` | `string` | Unique attestation ID (UUID) — used for single-use enforcement |
 | `iat` | `int` | Issued-at Unix timestamp |
 | `exp` | `int` | Expiration timestamp (1 hour after issuance) |
-| `checkout_hash` | `string` | Up to v0.7.1: the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`. In releases after v0.7.1: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON |
+| `checkout_hash` | `string` | Up to v0.7.1: the hex SHA-256 of `json.dumps(checkout, sort_keys=True)`. From v0.8.0: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON |
 | `transaction_attempt_id` | `string` | Verification attempt binding (required) |
 | `request_nonce` | `string` | One-time nonce for this verification event (required) |
 | `session_id` | `string` \| `null` | Optional session binding, enforced at verify time when set |
@@ -717,7 +722,7 @@ In releases after v0.7.1, the receipt carries `verification_context`, the verifi
 | `errors` | `array` | List of errors (if any) |
 | `engine` | `string` | `"QWED-Deterministic-v1"`. Up to v0.7.1 only |
 | `verification_mode` | `string` | `"deterministic"`. Up to v0.7.1 only |
-| `verification_context` | `object` | In releases after v0.7.1: `spec_version` (`"1.0"`) and `proof_ref` of the verifier's Verification Context document |
+| `verification_context` | `object` | From v0.8.0: `spec_version` (`"1.0"`) and `proof_ref` of the verifier's Verification Context document |
 
 <Warning>
 In production, set `QWED_ATTESTATION_SECRET` as an environment variable or pass `secret_key` directly. Without a secret, initialization raises a `ValueError` unless `allow_insecure=True` or the `QWED_DEV_MODE=1` env var is set.
@@ -737,11 +742,11 @@ All guard results and `UCPVerificationResult` include:
 | `verification_mode` | `string` | `"deterministic"` |
 | `error` | `string` | Error message (when `verified` is `false`) |
 
-`engine` and `verification_mode` are fixed labels. In releases after v0.7.1, a `UCPVerifier.verify_checkout()` result also has `checkout_hash`: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON. It is `None` when the checkout has no canonical encoding: a NaN, a lone surrogate, nesting deeper than 64, or any number beyond ±2**53.
+`engine` and `verification_mode` are fixed labels. From v0.8.0, a `UCPVerifier.verify_checkout()` result also has `checkout_hash`: `"sha256:"` and the SHA-256 of the checkout's RFC 8785 canonical JSON. It is `None` when the checkout has no canonical encoding: a NaN, a lone surrogate, nesting deeper than 64, or any number beyond ±2**53.
 
 ### Verification Context document
 
-In releases after v0.7.1, `result.to_verification_context()` returns a full `verify_checkout()` result as a [QWED Verification Context](/specs/verification-context) v1.0 document. Standalone guard results and `verify_totals_only()` have no such method. Gate on the document's admission, not on the verdict:
+From v0.8.0, `result.to_verification_context()` returns a full `verify_checkout()` result as a [QWED Verification Context](/specs/verification-context) v1.0 document. Standalone guard results and `verify_totals_only()` have no such method. Gate on the document's admission, not on the verdict:
 
 ```python
 document = verifier.verify_checkout(checkout).to_verification_context()

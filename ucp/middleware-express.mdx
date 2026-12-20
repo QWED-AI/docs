@@ -10,14 +10,13 @@ Add automatic verification to your Express.js UCP merchant server.
 
 ## Installation
 
-Copy the middleware file from the GitHub repository:
+Install the package from npm:
 
 ```bash
-# Clone or download
-curl -O https://raw.githubusercontent.com/QWED-AI/qwed-ucp/main/middleware/express/qwed-ucp-middleware.js
+npm install qwed-ucp
 ```
 
-In releases after v0.7.1, `qwed-ucp-middleware.js` loads `canonical.js`, `verification-context.js` and `package.json` from its own folder, so copy the whole `middleware/express` folder rather than the one file. The package requires Node.js `^14.18.0 || >=16.0.0` (up to v0.7.1, `>=14.0.0`).
+The package is `qwed-ucp` on npm, the same name as on PyPI. It requires Node.js `^14.18.0 || >=16.0.0` (up to v0.7.1, `>=14.0.0`). If you copy the files from the repository instead, copy the whole `middleware/express` folder: from v0.8.0, `qwed-ucp-middleware.js` loads `canonical.js`, `verification-context.js` and `package.json` from its own folder.
 
 ---
 
@@ -25,7 +24,7 @@ In releases after v0.7.1, `qwed-ucp-middleware.js` loads `canonical.js`, `verifi
 
 ```javascript
 const express = require('express');
-const { createQWEDUCPMiddleware } = require('./qwed-ucp-middleware');
+const { createQWEDUCPMiddleware } = require('qwed-ucp');
 
 const app = express();
 app.use(express.json());
@@ -67,9 +66,9 @@ app.use(middleware);
 | `verifyPaths` | `['/checkout', '/checkout-sessions', '/payment', '/cart']` | Path fragments to verify. Pass an array or `Set` of strings. |
 | `verifyMethods` | `['POST', 'PUT', 'PATCH']` | HTTP methods to verify, compared without case. Pass an array or `Set` of strings. |
 | `blockOnFailure` | `true` | Return 422 when verification fails. Must be a boolean. |
-| `amountFormat` | `'minor'` | In releases after v0.6.1: `'minor'` or `'decimal'` (deprecated in releases after v0.7.1, with a `DeprecationWarning`). See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). |
-| `specVersion` | `'2026-08-25'` | In releases after v0.6.1: the UCP version read in the minor format, `'2026-08-25'` or `'2026-04-08'`. |
-| `roundingMode` | `'half_up'` | In releases after v0.6.1: `'half_up'`, `'half_even'`, `'down'` or `'up'`. An unknown value of any of these three options throws `TypeError`. |
+| `amountFormat` | `'minor'` | From v0.7.0: `'minor'` or `'decimal'` (deprecated from v0.8.0, with a `DeprecationWarning`). See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). |
+| `specVersion` | `'2026-08-25'` | From v0.7.0: the UCP version read in the minor format, `'2026-08-25'` or `'2026-04-08'`. |
+| `roundingMode` | `'half_up'` | From v0.7.0: `'half_up'`, `'half_even'`, `'down'` or `'up'`. An unknown value of any of these three options throws `TypeError`. |
 | `acknowledgeFailOpen` | `false` | Must be exactly `true` when `blockOnFailure` is `false`. See [Fail-open mode](#fail-open-mode). |
 | `onVerified` | `null` | Callback run with `(result, req)` when a checkout verifies. |
 | `onFailed` | `null` | Callback run with `(result, req)` when a checkout fails verification. |
@@ -134,7 +133,7 @@ Make sure `express.json()` is registered before `createQWEDUCPMiddleware()` so t
 
 ## Error response
 
-When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context:
+When verification fails, the middleware returns a 422 response. From v0.7.0, every 422 and 500 response also carries a top-level `context` with the reading context:
 
 ```json
 {
@@ -150,7 +149,7 @@ When verification fails, the middleware returns a 422 response. In releases afte
 }
 ```
 
-This sample shows the guards `verifyCheckoutLocally` runs in releases after v0.7.1: Money, State, Structure and Line Items, in that order, as the Python verifier does. Up to v0.7.1, it ran a Currency guard first and no Structure guard.
+This sample shows the guards `verifyCheckoutLocally` runs from v0.8.0: Money, State, Structure and Line Items, in that order, as the Python verifier does. Up to v0.7.1, it ran a Currency guard first and no Structure guard.
 
 ---
 
@@ -163,7 +162,7 @@ From qwed-ucp 0.6.0, the Express Money and Line Items guards apply the same rule
 - A negative amount
 - A line item with no price. Up to 0.5.0, the Line Items guard read a missing price as 0
 
-In releases after v0.6.1, the Express guards apply the minor format rules by default, in `BigInt` arithmetic. `verifyCheckoutLocally`, `verifyTotalsMath`, `verifyLineItems` and `verifyState` take the options as their second argument, such as `verifyCheckoutLocally(checkout, { amountFormat: 'decimal' })` (the decimal format is deprecated in releases after v0.7.1), and the result of `verifyCheckoutLocally()` carries the `context` it was read in.
+From v0.7.0, the Express guards apply the minor format rules by default, in `BigInt` arithmetic. `verifyCheckoutLocally`, `verifyTotalsMath`, `verifyLineItems` and `verifyState` take the options as their second argument, such as `verifyCheckoutLocally(checkout, { amountFormat: 'decimal' })` (the decimal format is deprecated from v0.8.0), and the result of `verifyCheckoutLocally()` carries the `context` it was read in.
 
 Every guard result, and the result of `verifyCheckoutLocally()`, carries a `status` of `VERIFIED`, `FAILED` or `UNVERIFIABLE`. The most severe status of any guard becomes the result's `status`. The middleware answers both `FAILED` and `UNVERIFIABLE` with the 422 `VERIFICATION_FAILED` response.
 
@@ -171,7 +170,7 @@ Every guard result, and the result of `verifyCheckoutLocally()`, carries a `stat
 
 ## Structure checks and Verification Context documents
 
-In releases after v0.7.1, `verifyStructure` replaces the Currency guard in `verifyCheckoutLocally`. `verifyCurrency` is still exported. The Structure guard refuses:
+From v0.8.0, `verifyStructure` replaces the Currency guard in `verifyCheckoutLocally`. `verifyCurrency` is still exported. The Structure guard refuses:
 
 - A currency that is not exactly three capital letters, such as `usd`
 - A status outside the amount format's list of statuses
@@ -218,7 +217,7 @@ const {
   verifyTotalsMath,
   verifyState,
   verifyLineItems
-} = require('./qwed-ucp-middleware');
+} = require('qwed-ucp');
 
 // Use individually
 const result = verifyCurrency({ currency: 'USD' });
@@ -231,7 +230,7 @@ console.log(result.verified); // true
 
 ```javascript
 const express = require('express');
-const { createQWEDUCPMiddleware } = require('./qwed-ucp-middleware');
+const { createQWEDUCPMiddleware } = require('qwed-ucp');
 
 const app = express();
 app.use(express.json());
@@ -248,18 +247,20 @@ const checkouts = new Map();
 let counter = 1;
 
 app.post('/checkout-sessions', (req, res) => {
-  const { currency = 'USD', line_items = [] } = req.body;
-  
-  const subtotal = line_items.reduce((sum, item) => {
-    return sum + (item.price * (item.quantity || 1));
-  }, 0);
-  
-  const tax = Math.round(subtotal * 0.0825 * 100) / 100;
-  const total = Math.round((subtotal + tax) * 100) / 100;
-  
+  // The middleware has verified req.body. Amounts are integers in minor units.
+  const { ucp, currency = 'USD', status, tax_rate, line_items = [] } = req.body;
+
+  const subtotal = line_items.reduce(
+    (sum, line) => sum + line.item.price * line.quantity, 0);
+  const tax = Math.round(subtotal * tax_rate); // half up, as the middleware rounds
+  const total = subtotal + tax;
+
   const checkout = {
     id: `checkout_${counter++}`,
+    ucp,
     currency,
+    status,
+    tax_rate,
     line_items,
     totals: [
       { type: 'subtotal', amount: subtotal },

@@ -45,11 +45,11 @@ Common issues and solutions when using QWED-UCP.
 
 **Solution:**
 ```bash
-# Requires Node.js 18+
+# Requires Node.js 14.18 or later (not 15)
 node --version
 
 # Install
-npm install qwed-ucp-middleware
+npm install qwed-ucp
 ```
 
 ---
@@ -104,17 +104,17 @@ Round each component to the currency's minor units before you add them up: the M
 
 ### A checkout that verified on v0.6.1 fails after upgrading
 
-**Cause:** Releases after v0.6.1 read amounts as UCP defines them, in signed integer minor units, by default. These checkouts fail or are `UNVERIFIABLE` there:
+**Cause:** Releases from v0.7.0 read amounts as UCP defines them, in signed integer minor units, by default. These checkouts fail or are `UNVERIFIABLE` there:
 
 - Decimal amounts such as `108.25`, or amounts written as text: `FAILED`, because every amount must be an integer
 - A positive `discount` or `items_discount`: `FAILED`, because discounts are negative in UCP
 - Status `cancelled`, `failed` or no status: `FAILED`. UCP writes `canceled`
 - A line item with its price only in a top-level `price`: `UNVERIFIABLE`. UCP puts it in `item.price`
-- A `ucp.version` other than the configured `spec_version`: `UNVERIFIABLE`. A malformed `ucp.version` is `FAILED`. In releases after v0.7.0, a checkout that declares no `ucp.version` is `UNVERIFIABLE` too
-- In releases after v0.7.0, a checkout with no `line_items`: `FAILED` with `line_items is required: the subtotal has no basis`
+- A `ucp.version` other than the configured `spec_version`: `UNVERIFIABLE`. A malformed `ucp.version` is `FAILED`. From v0.7.1, a checkout that declares no `ucp.version` is `UNVERIFIABLE` too
+- From v0.7.1, a checkout with no `line_items`: `FAILED` with `line_items is required: the subtotal has no basis`
 - Any `ucp.version` in the decimal format: `UNVERIFIABLE`
 
-**Fix:** Convert amounts to minor units (`108.25` USD is `10825`) and write discounts as negative amounts. Set `spec_version="2026-04-08"` for checkouts tagged 2026-04-08. In releases after v0.7.0, declare `"ucp": {"version": "2026-08-25"}` (or your configured `spec_version`) on every checkout and always send `line_items`. To keep the v0.6.1 reading for now, pass `amount_format="decimal"`. It is deprecated in releases after v0.7.1 and planned for removal in 1.0.0. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
+**Fix:** Convert amounts to minor units (`108.25` USD is `10825`) and write discounts as negative amounts. Set `spec_version="2026-04-08"` for checkouts tagged 2026-04-08. From v0.7.1, declare `"ucp": {"version": "2026-08-25"}` (or your configured `spec_version`) on every checkout and always send `line_items`. To keep the v0.6.1 reading for now, pass `amount_format="decimal"`. It is deprecated from v0.8.0 and planned for removal in 1.0.0. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ---
 

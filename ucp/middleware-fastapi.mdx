@@ -58,9 +58,9 @@ app.add_middleware(
 | `block_on_failure` | `True` | Return 422 when verification fails. Must be a `bool`. |
 | `include_details` | `True` | Include per-guard details in the error response. |
 | `use_advanced_guards` | `True` | Also run the Discount and Currency guards. From qwed-ucp 0.6.0 the Line Items guard is a core guard, so the middleware runs it even with `use_advanced_guards=False`. Up to 0.5.0, this option also ran the Line Items guard. |
-| `amount_format` | `"minor"` | In releases after v0.6.1: `"minor"` or `"decimal"` (deprecated in releases after v0.7.1, with a `DeprecationWarning`). See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). In the minor format, the Discount and Currency guards do not run, because the Money guard checks discounts. |
-| `spec_version` | `"2026-08-25"` | In releases after v0.6.1: the UCP version read in the minor format, `"2026-08-25"` or `"2026-04-08"`. |
-| `rounding_mode` | `"half_up"` | In releases after v0.6.1: `"half_up"`, `"half_even"`, `"down"` or `"up"`. An unknown value of any of these three options raises `ValueError`. |
+| `amount_format` | `"minor"` | From v0.7.0: `"minor"` or `"decimal"` (deprecated from v0.8.0, with a `DeprecationWarning`). See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding). In the minor format, the Discount and Currency guards do not run, because the Money guard checks discounts. |
+| `spec_version` | `"2026-08-25"` | From v0.7.0: the UCP version read in the minor format, `"2026-08-25"` or `"2026-04-08"`. |
+| `rounding_mode` | `"half_up"` | From v0.7.0: `"half_up"`, `"half_even"`, `"down"` or `"up"`. An unknown value of any of these three options raises `ValueError`. |
 | `acknowledge_fail_open` | `False` | Must be exactly `True` when `block_on_failure=False`. See [Fail-open mode](#fail-open-mode). |
 
 Passing `verify_paths` or `verify_methods` as a single string (such as `verify_methods="POST"`), or as a list that holds anything but strings, raises `TypeError`. An empty list falls back to the default.
@@ -114,14 +114,14 @@ Requests to non-protected paths and methods still pass through untouched — thi
 
 ## Error response
 
-When verification fails, the middleware returns a 422 response. In releases after v0.6.1, every 422 and 500 response also carries a top-level `context` with the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`). When a core guard fails, `message` is `Core verification failed`, and each guard's own error is in `details.guards`. This response is for the [complete example](#complete-example) checkout sent with a tax of 800 and a total of 10800:
+When verification fails, the middleware returns a 422 response. From v0.7.0, every 422 and 500 response also carries a top-level `context` with the reading context (`amount_format`, `spec_version`, `rounding_mode`, `qwed_ucp_version`). When a core guard fails, `message` is `Core verification failed`, and each guard's own error is in `details.guards`. This response is for the [complete example](#complete-example) checkout sent with a tax of 800 and a total of 10800:
 
 ```json
 {
   "error": "QWED-UCP Verification Failed",
   "message": "Core verification failed",
   "code": "VERIFICATION_FAILED",
-  "context": {"amount_format": "minor", "spec_version": "2026-08-25", "rounding_mode": "half_up", "qwed_ucp_version": "0.7.1"},
+  "context": {"amount_format": "minor", "spec_version": "2026-08-25", "rounding_mode": "half_up", "qwed_ucp_version": "0.8.0"},
   "details": {
     "guards_passed": 3,
     "guards_failed": 1,
@@ -182,7 +182,7 @@ async def create_checkout(
 
 ## Complete example
 
-This server follows the qwed-ucp example `examples/fastapi_server.py` in releases after v0.7.1. The agent sends the whole UCP checkout, totals included, and the middleware verifies it before the handler runs. Amounts are integer minor units, so `10000` is 100.00 USD. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
+This server follows the qwed-ucp example `examples/fastapi_server.py` from v0.8.0. The agent sends the whole UCP checkout, totals included, and the middleware verifies it before the handler runs. Amounts are integer minor units, so `10000` is 100.00 USD. See [Amount format, UCP version and rounding](/ucp/guards#amount-format-ucp-version-and-rounding).
 
 ```python server.py
 """UCP merchant server with QWED-UCP verification"""
