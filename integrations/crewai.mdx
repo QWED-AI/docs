@@ -75,7 +75,7 @@ The tools call a result wrong (`❌ INCORRECT`, `❌ UNSAFE`, `⚠️ SECURITY I
 
 ## QWEDVerifiedAgent
 
-Agent wrapper that creates a CrewAI agent with the QWED tools. It does not check the agent's output by itself: pass each output to `verify_output()`.
+Agent wrapper that creates a CrewAI agent with the QWED tools. By default it doesn't check the agent's output by itself: pass each output to `verify_output()`, or set `block_on_failure=True` to make the agent a gate.
 
 ```python
 from qwed_sdk.crewai import QWEDVerifiedAgent, VerificationConfig
@@ -106,6 +106,35 @@ print(analyst.verification_summary())
 `sql_schema_ddl` and `sql_dialect` go to the agent's `QWEDSQLTool`. Without a schema, its SQL checks are `UNVERIFIABLE`.
 
 From v18.0.0, `VerificationConfig(auto_correct=True)` emits a `DeprecationWarning` and has no effect. Nothing ever read it, so QWED never corrected an output.
+
+### Block output that QWED didn't verify
+
+From v18.0.0 ([GHSA-fw54-g3rr-hvhm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-fw54-g3rr-hvhm)), `VerificationConfig(block_on_failure=True)` makes `QWEDVerifiedAgent` a gate. QWED checks every output of the agent's tasks and of its own `kickoff`. An output that QWED didn't verify raises `QWEDVerificationBlocked` before it reaches the next task or a task callback. `verify_output()` raises the same way. Before v18.0.0, nothing read `block_on_failure`: the agent was a plain CrewAI agent, and `verify_output()` only recorded a failure.
+
+```python
+from qwed_sdk.crewai import QWEDVerificationBlocked, QWEDVerifiedAgent, VerificationConfig
+
+analyst = QWEDVerifiedAgent(
+    role="Analyst",
+    goal="Accurate analysis",
+    backstory="...",
+    verification_config=VerificationConfig(block_on_failure=True),
+)
+
+try:
+    analyst.verify_output("The compound interest is $6,288.95")
+except QWEDVerificationBlocked as error:
+    print(error.results)  # the output's record
+```
+
+Under `block_on_failure=True`:
+
+- **Only the QWED tools.** An agent built with another tool, `mcps`, `apps`, delegation or code execution raises `ValueError`. A tool given later, by a task or the crew, blocks before the model runs.
+- **No streaming, callbacks or memory.** A model or crew that streams raises before it runs. A `step_callback`, `callbacks` and memory are refused too, because each gets or saves the model's text before QWED checks it. For example, `memory=True` raises `ValueError` when you build the agent.
+- **Structured output.** QWED checks every field of a structured output, `pydantic` or `json_dict`. A field declared with `exclude=True` goes to the QWED server only with `send_excluded_fields=True`. Without it, the gate raises, because it can't check the output in full.
+- **Crews.** `QWEDVerifiedCrew` takes `block_on_failure` too, which is `True` by default when any of its agents blocks. Its `kickoff` then raises when QWED didn't verify the crew's final output.
+
+The gate doesn't cover an output that your own task guardrail replaces after the check, or the outputs of agents that aren't QWED agents.
 
 `verify_output()` starts every output as unverified. It sets `verified: True` only when the client's `is_verified` is `True`, which follows the server's admission:
 

@@ -68,6 +68,29 @@ async def main():
 asyncio.run(main())
 ```
 
+## Server address
+
+`QWEDClient` and `QWEDAsyncClient` send your API key with every request to `base_url`, which defaults to `http://localhost:8000`. From v18.0.0, a client accepts only an `https://` URL with a host, or an `http://` URL to this machine: `localhost` or a loopback address written in full, such as `127.0.0.1` or `[::1]`. Any other `base_url` raises `InsecureTransportError` when you create the client, before it sends any request.
+
+The client checks the host that httpx connects to. A host name that only resolves to a loopback address, such as a Docker Compose service name, counts as another machine. So do `http://localhost@evil.example` and short or numeric loopback forms such as `127.1` and `2130706433`. The error message names only the URL's scheme, host and port, never its user name, password, path or query.
+
+Where the network between the client and the server is trusted, such as a private network or a container network, pass `allow_insecure_http=True` to use plain http to another host:
+
+```python
+from qwed_sdk import InsecureTransportError, QWEDClient
+
+try:
+    client = QWEDClient(api_key="qwed_live_8f3k2", base_url="http://qwed:8000", allow_insecure_http=True)
+except InsecureTransportError as error:
+    raise SystemExit(f"Refused QWED server address: {error}")
+```
+
+- `allow_insecure_http` takes `True` or `False` only. Any other value, such as the string `"false"`, raises `TypeError`.
+- The option doesn't help a URL that isn't `http://` or `https://` with a host. Such a URL always raises `InsecureTransportError`.
+- `InsecureTransportError` is a subclass of `ValueError`, exported from `qwed_sdk`.
+- A client created with `allow_insecure_http=True` still never fetches the server's attestation keys over plain http from another machine. To verify attestations, pin the keys with `jwks=`. See [Pinned keys](/advanced/attestations#pinned-keys).
+- The LangChain, LlamaIndex and CrewAI integrations take no `allow_insecure_http`. A `base_url` you give them must be an `https://` URL or one on this machine.
+
 ## Methods
 
 ### verify(query)

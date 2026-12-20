@@ -208,6 +208,8 @@ with open("qwed-jwks.json") as handle:
 
 From v15.0.0, no SDK fetches keys over plain `http://` from a host other than `localhost` or a loopback address. The SDK refuses the fetch before it sends any request, and no option turns the refusal off. A client of a server it reaches over plain http must pin the server's keys. `https://` and `http://` to this machine are fetched as before, and the default base URL `http://localhost:8000` is one of those. The SDKs differ slightly in which loopback forms they accept: Python reads only literal loopback addresses, and TypeScript only `127.x.x.x` and `[::1]`.
 
+From v18.0.0, the Python `QWEDClient` and `QWEDAsyncClient` also refuse such a base URL when you create them, because they would send the API key in clear text. They raise `InsecureTransportError` unless you pass `allow_insecure_http=True`. Such a client still doesn't fetch keys over plain http from another machine, so pin the server's keys with `jwks=` to verify its attestations. See [Server address](/sdks/python#server-address).
+
 | SDK | Error | Check a URL yourself |
 |-----|-------|----------------------|
 | Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |

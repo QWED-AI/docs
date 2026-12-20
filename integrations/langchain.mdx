@@ -108,6 +108,32 @@ Pass the callback in the `config` of `invoke` on a model, a runnable or an agent
 
 The math check sends the output to `/verify/natural_language`, which admits no result while the LLM's translation is unverified, so it logs `verified=False`. `verify_sql` is on by default: a SQL block is checked against `sql_schema_ddl` in `sql_dialect` (default `sqlite`). From v17.0.1, only `sql_dialect=None` means `sqlite`: the callback sends an empty `sql_dialect` as it is, and the server refuses it. Without a schema, the SQL check records SQL as `UNVERIFIABLE` and sends nothing. Two other checks can still send SQL text: an untagged block that starts with a SQL statement is also checked as code, so with `verify_code` on it goes to `/verify/code`; and with `verify_math` on, an output the math check finds, such as one with `WHERE id = 1`, goes whole to `/verify/natural_language`. `get_summary()` counts an output as verified only when a check ran and every check verified it. SQL the callback did not find is not a check, so an output with an admitted code block and `delete from users;` in its text counts as verified.
 
+#### Block output that QWED didn't verify
+
+From v18.0.0 ([GHSA-fw54-g3rr-hvhm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-fw54-g3rr-hvhm)), `block_on_failure=True` makes the callback a gate. An output passes only when it had a check and QWED verified every check. Otherwise the callback raises `QWEDVerificationBlocked`, and LangChain passes it to your code, so `invoke` returns nothing. Before v18.0.0, the callback stored `block_on_failure` and never read it, so an output that QWED refused still reached your code.
+
+```python
+from qwed_sdk.langchain import QWEDVerificationBlocked, QWEDVerificationCallback
+
+gate = QWEDVerificationCallback(block_on_failure=True)
+
+try:
+    answer = model.invoke("Calculate 15% of 200", config={"callbacks": [gate]})
+except QWEDVerificationBlocked as error:
+    print(error)          # QWED did not verify the output (...)
+    print(error.results)  # the output's record, as in gate.verification_results
+```
+
+- **What blocks:** a failed, `BLOCKED` or `UNVERIFIABLE` check, a check that couldn't run, an output with no check, such as prose with no math, code or SQL in it, and a value in a run's output that isn't text. The math check goes to `/verify/natural_language`, which admits no result, so an output with math in it always blocks.
+- **Streaming is refused.** A streamed token would reach you before the output is checked, so the first token raises. Call `invoke` instead of `stream`.
+- **Tools:** an agent may call the QWED tools (`qwed_verify`, `qwed_math`, `qwed_logic` and `qwed_code`), which check their own input. A call of any other tool blocks before the tool runs.
+- **Fallbacks:** a `with_fallbacks` runnable catches `QWEDVerificationBlocked` by default and runs its fallback. Pass `exceptions_to_handle` without it if a refusal must stop the run.
+- `QWEDVerificationBlocked` comes from `qwed_sdk.langchain`. The CrewAI integration has its own class of the same name in `qwed_sdk.crewai`.
+
+<Warning>
+LangChain sends the callback no event for some output, so the gate doesn't see it: chunks that a runnable that isn't a model yields during `stream`, a chat model's v3 event stream without token callbacks, and a completion from LangChain's cache for a model run on its own. A model inside a chain is covered by the chain's check.
+</Warning>
+
 ### QWEDVerifiedChain
 
 Wrap any runnable with verification:
@@ -128,7 +154,7 @@ print(result.verified)  # False
 print(result.status)
 ```
 
-`QWEDVerifiedChain` calls the runnable's `invoke` or `ainvoke`. `run` and `arun` remain as other names for them. `result.output` is the runnable's output as it returned it, so a message keeps its tool calls. The wrapper sends the output's text to QWED: a string, or a message whose content is a string. For any other output, it sends nothing and returns `verified=False` with status `UNVERIFIABLE`. `ainvoke` sends the QWED request from a thread, off the event loop.
+`QWEDVerifiedChain` calls the runnable's `invoke` or `ainvoke`. `run` and `arun` remain as other names for them. `result.output` is the runnable's output as it returned it, so a message keeps its tool calls. The wrapper reports whether QWED verified the output, but it doesn't block: it returns the output either way. To stop output that QWED didn't verify, use the callback with `block_on_failure=True`. The wrapper sends the output's text to QWED: a string, or a message whose content is a string. For any other output, it sends nothing and returns `verified=False` with status `UNVERIFIABLE`. `ainvoke` sends the QWED request from a thread, off the event loop.
 
 From v18.0.0, `auto_correct=True` has no effect. It emits a `DeprecationWarning`, and the wrapper never replaces the output.
 
@@ -158,4 +184,4 @@ chain = prompt | llm | RunnableLambda(verify_output)
 
 1. **Use callbacks for monitoring** — Track verification rates
 2. **Use tools for agent autonomy** — Let agents verify themselves
-3. **Use wrappers for guarantees** — Ensure all outputs are verified
+3. **Use the callback with `block_on_failure=True` as a gate.** `QWEDVerifiedChain` only reports whether QWED verified an output.

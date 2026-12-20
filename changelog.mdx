@@ -5,7 +5,27 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [LangChain and CrewAI integrations work on 1.x](#qwed-verification-—-the-langchain-and-crewai-integrations-work-on-1-x) · [GitHub Action fail_on_findings fails closed](#qwed-verification-—-the-github-action-fail_on_findings-input-fails-closed) · [qwed_new.core.cache removed](#qwed-verification-—-qwed_new-core-cache-is-removed) · [SQL refuses unknown, null and empty dialects](#qwed-verification-—-sql-refuses-unknown-null-and-empty-dialects) · [QWEDLocal cache environment and console output](#qwed-verification-—-qwedlocal-binds-what-it-caches-to-its-environment-and-console-output-cannot-end-a-verify-call) · [Maths context applied or refused](#qwed-verification-—-a-maths-context-is-applied-or-refused-never-ignored) · [Batch maths tokens sign the evaluated text](#qwed-verification-—-a-token-signs-the-statement-its-engine-evaluated) · [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)
+Jump to: [Python SDK refuses plain http to another machine](#qwed-verification-—-the-python-sdk-refuses-plain-http-to-another-machine) · [LangChain and CrewAI integrations work on 1.x](#qwed-verification-—-the-langchain-and-crewai-integrations-work-on-1-x) · [Slow requests no longer stop the server](#qwed-verification-—-slow-requests-no-longer-stop-the-whole-server) · [GitHub Action fail_on_findings fails closed](#qwed-verification-—-the-github-action-fail_on_findings-input-fails-closed) · [qwed_new.core.cache removed](#qwed-verification-—-qwed_new-core-cache-is-removed) · [SQL refuses unknown, null and empty dialects](#qwed-verification-—-sql-refuses-unknown-null-and-empty-dialects) · [QWEDLocal cache environment and console output](#qwed-verification-—-qwedlocal-binds-what-it-caches-to-its-environment-and-console-output-cannot-end-a-verify-call) · [Maths context applied or refused](#qwed-verification-—-a-maths-context-is-applied-or-refused-never-ignored) · [Batch maths tokens sign the evaluated text](#qwed-verification-—-a-token-signs-the-statement-its-engine-evaluated) · [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref) · [Check a stored token at the time of its record](#qwed-verification-—-a-stored-token-can-be-checked-at-the-time-of-its-record) · [Canonical proof_ref encoding](#qwed-verification-—-engine-proof_ref-values-use-one-canonical-encoding-and-the-token-names-it) · [SQL query size bounds](#qwed-verification-—-sql-refuses-queries-past-two-size-bounds) · [Engine releases, proof evidence and audit checkpoints](#qwed-verification-—-audit-rows-record-engine-releases-and-proof-evidence-and-qwed-signs-checkpoints-of-the-audit-chain) · [API_KEY_SECRET no longer required](#qwed-verification-—-the-server-no-longer-requires-api_key_secret) · [SymPy and SQLGlot capped](#qwed-verification-—-pip-install-qwed-caps-sympy-and-sqlglot-below-their-next-major-release) · [SQL admits BigQuery IEEE_DIVIDE](#qwed-verification-—-sql-admits-bigquery-ieee_divide) · [QWED-Tax v0.4.0](#qwed-tax-v0-4-0-—-fica-wage-base-fix-every-claimed-check-runs-and-the-npm-pre-flight-fails-closed) · [QWED-Tax v0.3.0](#qwed-tax-v0-3-0-—-guards-verify-claims-and-tds-uses-the-fy-2025-26-rules) · [Attestation formats, verifier version, issuer and audience](#qwed-verification-—-attestation-formats-name-one-algorithm-verdict-tokens-sign-the-verifier-version-and-audience-and-the-issuer-is-a-setting) · [Signed server images](#qwed-verification-—-signed-server-images-and-hash-pinned-release-tools) · [from-diagnostic runs the engine again](#qwed-verification-—-from-diagnostic-keeps-a-verified-verdict-only-when-the-engine-reproduces-it) · [Stats dataset fingerprint](#qwed-verification-—-the-stats-dataset-fingerprint-covers-the-whole-dataset)---
+
+## QWED Verification — The Python SDK refuses plain http to another machine
+
+**v18.0.0** · [GitHub PR #827](https://github.com/QWED-AI/qwed-verification/pull/827) · [Issue #816](https://github.com/QWED-AI/qwed-verification/issues/816)
+
+> `QWEDClient` and `QWEDAsyncClient` sent the API key, and every query, schema and snippet, to any `base_url` as given, including plain `http://` to another machine, where anyone on the path could read them. Only the key fetch refused plain http to another host. The clients now apply the same rule when they are created.
+
+### What changed
+
+- **Plain http only to this machine.** A client accepts an `https://` URL with a host, or an `http://` URL to `localhost` or a loopback address. Any other `base_url` raises `InsecureTransportError`, a `ValueError` exported from `qwed_sdk`, when the client is created and before any request.
+- **The client checks the host that httpx connects to.** `http://localhost@evil.example` and short or numeric loopback forms such as `127.1` and `2130706433` count as another machine.
+- **`allow_insecure_http=True` opts in.** It allows plain http to another host on a trusted network. It takes `True` or `False` only, and any other value raises `TypeError`. A client created with it still fetches no attestation keys over plain http from another machine.
+- **The error names only the origin.** The message gives the URL's scheme, host and port, never its user name, password, path or query.
+- **Integrations take no opt-in.** The LangChain, LlamaIndex and CrewAI integrations accept only an `https://` URL or one on this machine.
+
+<Warning>
+**Clients of a remote plain-http server now fail to start.** Before: the clients sent the API key and every request to any `base_url`, for example `http://qwed.example.com`, in clear text. After: such a `base_url` raises `InsecureTransportError` when you create the client. Move the server to `https://`, or pass `allow_insecure_http=True` where the network to the server is trusted. Such a client still fetches no keys over plain http from another machine, so pin the server's keys with `jwks=` to verify its attestations.
+</Warning>
+
+See [Server address](/sdks/python#server-address).
 
 ---
 
@@ -28,11 +48,38 @@ Jump to: [LangChain and CrewAI integrations work on 1.x](#qwed-verification-—-
 - **The integrations CrewAI agent builds on CrewAI 1.x.** Before: `qwed_sdk.integrations.crewai.QWEDVerifiedAgent` could not be built on CrewAI 1.x, because setting `client` on CrewAI's pydantic `Agent` raised `ValueError`. After: it builds. Its check, which replaces an output QWED did not verify with an error message, now also runs on `aexecute_task` (`Crew.akickoff`) and on the agent's own `kickoff`, which it skipped. On `kickoff`, a refused result keeps no text of the model.
 - **`auto_correct` in `VerificationConfig`.** `VerificationConfig(auto_correct=True)` emits a `DeprecationWarning` and has no effect. Nothing ever read it, so no output was corrected.
 
+### `block_on_failure` blocks ([GHSA-fw54-g3rr-hvhm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-fw54-g3rr-hvhm))
+
+The callback and the CrewAI `QWEDVerifiedAgent` took `block_on_failure`, stored it and never read it, from v2.0.0 to v17.0.3. With it set, an output that QWED refused still reached the caller. From v18.0.0, both are gates: an output that QWED didn't verify raises `QWEDVerificationBlocked`.
+
+- **LangChain:** an output passes only when it had a check and QWED verified every check. Streaming from a model and a call of a tool that isn't a QWED tool are refused. See [Block output that QWED didn't verify](/integrations/langchain#block-output-that-qwed-didnt-verify).
+- **CrewAI:** QWED checks every output of the agent's tasks and of its `kickoff`. The agent may use only the QWED tools, and streaming, step callbacks and memory are refused. See [Block output that QWED didn't verify](/integrations/crewai#block-output-that-qwed-didnt-verify).
+
 <Warning>
 **`auto_correct` no longer replaces the output.** Before: `QWEDVerifiedChain(auto_correct=True).run()` replaced an output QWED did not verify with the result's `corrected` text when the result had one, and that text was not verified. After: `auto_correct=True` emits a `DeprecationWarning` and has no effect. Remove the argument.
 </Warning>
 
 See [LangChain integration](/integrations/langchain).
+---
+
+## QWED Verification — Slow requests no longer stop the whole server
+
+**v17.0.3** · [GitHub PR #812](https://github.com/QWED-AI/qwed-verification/pull/812) · [GHSA-cxc2-m85p-hpmg](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-cxc2-m85p-hpmg)
+
+> A request kept its database connection until it ended, including the wait for a model, an engine or a password hash. The API key check also queried the database on the event loop. With about 16 slow requests at once, the next request waited for a connection on the event loop, so no other request ran. The advisory reports that `/health` didn't answer for 30 seconds or more, and that some requests got `500`, for every organization. It lists servers from v8.0.0 to v17.0.2 as affected, with SQLite and with PostgreSQL. No verdict was wrong, and QWED disclosed no data.
+
+### What changed
+
+- **Connections go back early.** A request gives its database connection back once QWED knows the caller, before an engine, a model or a password hash runs.
+- **No database wait on the event loop.** The API key and session checks, and the routes that only read or write the database, run in worker threads. None of them holds a connection while it waits for a thread. QWED appends audit entries in a thread of their own.
+- **Agent daily cost.** The database adds each call's cost to an agent's daily cost, so calls that end at the same time each count against its budget.
+- **Concurrent sign-ups.** When two sign-ups for one email or organization name run at the same time, `POST /auth/signup` answers the second with `400`, as it does when an earlier sign-up took the name. v17.0.2 answered it with `500`.
+- **Concurrent token re-issues.** When two re-issues of one agent's token run at the same time, `POST /agents/{agent_id}/token/reissue` answers the one that lost with `409`. Before, both got `200`, and one of the two tokens didn't work. After a `409`, the other request's token is the one that works.
+- **Batch polls.** `GET /verify/batch/{job_id}` shows an item as `pending`, with no result or error, until QWED has written its audit row. Before, a poll could show the item's verdict while QWED was still writing its audit row.
+
+No other response changes, and the release adds no setting. v18.0.0 includes this fix. The advisory recommends upgrading to v17.0.3 and lists workarounds for servers that can't upgrade yet.
+
+See [GET /verify/batch/\{job_id\}](/api/endpoints#get-%2Fverify%2Fbatch%2F) and [POST /agents/\{agent_id\}/token/reissue](/api/admin-endpoints#post-%2Fagents%2F%2Ftoken%2Freissue).
 
 ---
 
