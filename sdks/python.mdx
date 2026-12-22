@@ -421,6 +421,12 @@ except AttestationError as exc:
 
 `verify_document_attestation()` takes the same `at` argument, as do the client methods.
 
+Both take `issuer`, the one issuer the attestation must name in `iss`, compared character for character. The client method expects the client's issuer unless you pass another. Its `issuer` changes only the `iss` it expects: it still checks with the client's keys. To verify a document that an issuer other than your QWED server signed, call the module function with that issuer's own JWKS and `issuer`, as [Documents from another issuer](/specs/verification-context#documents-from-another-issuer) describes:
+
+```python
+claims = verify_document_attestation(document, issuer_jwks, issuer="did:web:issuer.example")
+```
+
 The signature authenticates the document. It adds nothing to the verdict or the admission: a signed `DENY` document is still `DENY`.
 
 ### Re-exported types and helpers
