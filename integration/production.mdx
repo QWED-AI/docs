@@ -84,24 +84,31 @@ Add QWED to one action at a time, such as running a query or sending a refund. F
 
 ### Step 1: shadow mode
 
-Run QWED beside the current path and log its decision, without acting on it:
+Run QWED beside the current path and log its decision, without acting on it. The check runs in the background, so a slow or unreachable server does not hold up the application:
 
 ```python
-def run_in_shadow(query):
+from concurrent.futures import ThreadPoolExecutor
+
+shadow = ThreadPoolExecutor(max_workers=2)
+
+def check_and_log(query):
     try:
         check = client.verify_sql(query, schema_ddl=SCHEMA, dialect="postgres")
-        log_decision(query, admitted=check.is_verified, status=check.status)
+        # check.result is the full response, with the reasons for a refusal
+        log_decision(query, admitted=check.is_verified, response=check.result)
     except Exception as e:
-        log_error(e)  # The application carries on: nothing is enforced yet
+        log_error(e)
 
-    return database.run(query)
+def run_in_shadow(query):
+    shadow.submit(check_and_log, query)
+    return database.run(query)  # Nothing is enforced yet
 ```
 
 <Warning>
 Shadow mode protects nothing. Every query still runs, including the ones QWED would refuse. Use a database role that can only read while you watch.
 </Warning>
 
-Read each refusal in the log. It is a gap in your setup (such as a table missing from the schema), a wrong query, or a query that should not run. Move on when you can explain all of them.
+Queries and responses can hold personal data, so protect the log as you protect the database. Read each refusal in it. It is a gap in your setup (such as a table missing from the schema), a wrong query, or a query that should not run. Move on when you can explain all of them.
 
 ### Step 2: enforce on that action
 
@@ -135,7 +142,8 @@ If a feature flag (LaunchDarkly, Split.io) turns enforcement on, requests are un
 ```python
 try:
     enforce = feature_flags.is_enabled("qwed_enforcement")
-except Exception:
+except Exception as e:
+    log_error(e)
     enforce = True
 
 result = run_checked(query) if enforce else run_in_shadow(query)
