@@ -6,7 +6,7 @@ icon: "shield-check"
 ---
 
 <Note>
-**QWED v17.0.2 is the current release.** The Go module path ends in `/v17`. Releases since v11.0.0 fix more security advisories and refuse some requests that earlier releases accepted. Read the [upgrade steps](https://github.com/QWED-AI/qwed-verification/releases/tag/v17.0.2) and the [changelog](/changelog) before you upgrade.
+**QWED v18.0.0 is the current release.** The Go module path ends in `/v18`. Releases since v11.0.0 fix more security advisories and refuse some requests that earlier releases accepted. Read the [upgrade steps](https://github.com/QWED-AI/qwed-verification/releases/tag/v18.0.0) and the [changelog](/changelog) before you upgrade.
 </Note>
 
 ## What is QWED?
@@ -75,10 +75,10 @@ flowchart LR
 ## Quick start (5 minutes)
 
 ```bash
-pip install qwed==17.0.2
+pip install qwed==18.0.0
 ```
 
-The examples below use the `qwed` CLI that this installs. The `qwedai/qwed-verification:17.0.2` Docker image runs the API server instead; see [Self-hosting](/advanced/self-hosting#docker).
+The examples below use the `qwed` CLI that this installs. The `qwedai/qwed-verification:18.0.0` Docker image runs the API server instead; see [Self-hosting](/advanced/self-hosting#docker).
 
 ```bash
 # Run Math, Logic, SQL and Code on known cases (no LLM needed)
@@ -130,14 +130,14 @@ To prove a claim from its conditions with Z3, see [Logic verification](/getting-
   Explore core, analysis, and specialized engines.
 </Card>
 
-## What's new in v17
+## What's new in v18
 
 <AccordionGroup>
-  <Accordion title="An input that changes a verdict is in its evidence, or refused" icon="shield-check" defaultOpen>
-    The server refuses a JSON body that names a key twice, an SQL `dialect` that is not a dialect's name, and a maths `context` that the engine doesn't apply. A token signs the statement that the engine evaluated. The TypeScript, Go and Rust SDKs can rebuild a `proof_ref` from its evidence. [Read the changelog →](/changelog)
+  <Accordion title="Integration gates that block" icon="shield-check" defaultOpen>
+    With `block_on_failure=True`, the LangChain callback and the CrewAI agent raise `QWEDVerificationBlocked` for an output that QWED did not verify. Earlier releases took the setting and ignored it. `SchemaVerifier` no longer rounds a claimed tax or total before it checks it. [Read the changelog →](/changelog)
   </Accordion>
   <Accordion title="Before you upgrade" icon="triangle-exclamation">
-    Send each JSON key once, name your database's SQL dialect, and send no maths `context` with an equation. The Go module path moves to `/v17`. Upgrade to v17.0.2, not v17.0.0: no packages of v17.0.0 exist. [Read the upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v17.0.2)
+    The Python SDK refuses a plain `http://` address on another machine, so move the server to `https://`. The `langchain` and `crewai` extras need LangChain 1.x and CrewAI 1.x. The Go module path moves to `/v18`. [Read the upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v18.0.0)
   </Accordion>
 </AccordionGroup>
 
