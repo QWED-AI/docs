@@ -511,7 +511,7 @@ The code verifier flags hardcoded OpenAI API keys, including project-scoped (`sk
 
 ### `SecureCodeExecutor` dangerous-pattern gate
 
-`SecureCodeExecutor.execute()` no longer admits execution on the verifier verdict alone. It applies an unconditional OWASP LLM06 dangerous-pattern gate (`os.`, `sys.`, `subprocess`, `__import__`, `eval`, `exec`, `compile`, `open(`, `socket`, `urllib`, `requests`, `http`, and similar) and blocks execution with `CONSTRAINT_DANGEROUS_PATTERN`. The scan is AST-aware: it matches actual executable operations (imports, attribute access, calls), so dangerous keywords appearing only in comments, docstrings, or string literals do not cause false denials. The advisory-only fallback is retained only when verification itself fails closed.
+`SecureCodeExecutor.execute()` no longer admits execution on the verifier verdict alone. It applies an unconditional dangerous-pattern gate (`os.`, `sys.`, `subprocess`, `__import__`, `eval`, `exec`, `compile`, `open(`, `socket`, `urllib`, `requests`, `http`, and similar) and blocks execution with `CONSTRAINT_DANGEROUS_PATTERN`. The scan is AST-aware: it matches actual executable operations (imports, attribute access, calls), so dangerous keywords appearing only in comments, docstrings, or string literals do not cause false denials. The advisory-only fallback is retained only when verification itself fails closed.
 
 ---
 
