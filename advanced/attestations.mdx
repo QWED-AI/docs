@@ -214,6 +214,8 @@ In releases after v18.0.0, the TypeScript `QWEDClient` refuses such a `baseUrl` 
 
 In releases after v18.0.0, the Go client refuses such a base URL on each API request, with an error that wraps `ErrInsecureTransport`, unless you add `qwed.WithAllowInsecureHTTP()`. That option never opens the key fetch: `GetJWKS` still returns `ErrInsecureKeyFetch`, so pin the server's keys with `WithJWKS` to verify its attestations. See [Server address](/sdks/go#server-address).
 
+In releases after v18.0.0, the Rust client refuses such a base URL on each API request with `Error::InsecureTransport`, unless you add `.with_allow_insecure_http()`. That option never opens the key fetch, which still returns `AttestationError::KeysUnavailable`, so pin the server's keys with `.with_jwks(jwks)` to verify its attestations. See [Server address](/sdks/rust#server-address).
+
 | SDK | Error | Check a URL yourself |
 |-----|-------|----------------------|
 | Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |
