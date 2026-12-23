@@ -84,40 +84,41 @@ Add QWED to one action at a time, such as running a query or sending a refund. F
 
 ### Step 1: shadow mode
 
-Run QWED beside the current path and log its decision, without acting on it. The check runs in the background, so a slow or unreachable server does not hold up the application:
+Run QWED beside the current path and log its decision, without acting on it. The check runs in the background, so a slow or unreachable server does not hold up the application or its shutdown:
 
 ```python
-from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore
+from queue import Full, Queue
+from threading import Thread
 
-shadow = ThreadPoolExecutor(max_workers=2)
-slots = BoundedSemaphore(100)  # checks running or waiting
+waiting = Queue(maxsize=100)
 
-def check_and_log(query):
-    try:
-        check = client.verify_sql(query, schema_ddl=SCHEMA, dialect="postgres")
-        # check.result is the full response, with the reasons for a refusal
-        log_decision(query, admitted=check.is_verified, response=check.result)
-    except Exception as e:
-        log_error(e)
-    finally:
-        slots.release()
+def check_and_log():
+    while True:
+        query = waiting.get()
+        try:
+            check = client.verify_sql(query, schema_ddl=SCHEMA, dialect="postgres")
+            # check.result is the full response, with the reasons for a refusal
+            log_decision(query, admitted=check.is_verified, response=check.result)
+        except Exception as e:
+            log_error(e)
+
+# Start these once in each server process, before it takes requests
+for _ in range(2):
+    Thread(target=check_and_log, daemon=True).start()
 
 def run_in_shadow(query):
-    if slots.acquire(blocking=False):
-        try:
-            shadow.submit(check_and_log, query)
-        except RuntimeError:  # The application is shutting down
-            slots.release()
-            log_skipped(query)
-    else:
-        log_skipped(query)  # Too many checks are waiting
+    try:
+        waiting.put_nowait(query)
+    except Full:
+        log_skipped(query)
     return database.run(query)  # Nothing is enforced yet
 ```
 
 <Warning>
 Shadow mode protects nothing. Every query still runs, including the ones QWED would refuse. Use a database role that can only read while you watch.
 </Warning>
+
+A query that was skipped, or still waiting when the process stopped, has no decision. Compare the number of decisions with the number of queries that ran.
 
 Queries and responses can hold personal data, so protect the log as you protect the database. Read each refusal in it. It is a gap in your setup (such as a table missing from the schema), a wrong query, or a query that should not run. Move on when you can explain all of them.
 
@@ -148,11 +149,11 @@ Repeat both steps for the next action.
 
 Checking a random share of requests is not a rollout of protection: if 5% of requests are checked, the other 95% run unchecked. A percentage is useful in shadow mode, to see how the check behaves under load.
 
-If a feature flag (LaunchDarkly, Split.io) turns enforcement on, requests are unchecked while it is off. When the flag cannot be read, enforce:
+If a feature flag (LaunchDarkly, Split.io) turns enforcement on, requests are unchecked while it is off. Give each action its own flag, so that changing one action leaves the others as they are. When the flag cannot be read, enforce:
 
 ```python
 try:
-    enforce = feature_flags.is_enabled("qwed_enforcement")
+    enforce = feature_flags.is_enabled("qwed_enforce_run_query")
 except Exception as e:
     log_error(e)
     enforce = True
@@ -371,8 +372,8 @@ If issues occur:
 **1. Immediate Rollback:**
 
 ```python
-# Back to shadow mode: the action runs unchecked until you enforce again
-feature_flags.disable("qwed_enforcement")
+# Back to shadow mode for this action only: it runs unchecked until you enforce again
+feature_flags.disable("qwed_enforce_run_query")
 
 # Or: Revert deployment
 git revert HEAD
@@ -400,6 +401,7 @@ Turning enforcement off removes the protection. If the action is costly to undo,
 **Final checks before you enforce on an action:**
 
 - Every refusal seen in shadow mode is explained
+- Few queries went without a decision in shadow mode, and you know why
 - An error, a timeout and an unreachable server each refuse the action (test all three)
 - No other code path runs the action without the check
 - Error rate \< 0.1%
