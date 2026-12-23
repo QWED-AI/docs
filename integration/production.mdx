@@ -105,7 +105,11 @@ def check_and_log(query):
 
 def run_in_shadow(query):
     if slots.acquire(blocking=False):
-        shadow.submit(check_and_log, query)
+        try:
+            shadow.submit(check_and_log, query)
+        except RuntimeError:  # The application is shutting down
+            slots.release()
+            log_skipped(query)
     else:
         log_skipped(query)  # Too many checks are waiting
     return database.run(query)  # Nothing is enforced yet
