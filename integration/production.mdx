@@ -80,51 +80,65 @@ def verified_or_none(client, expression):
 
 ## Deployment strategy
 
-### Option 1: gradual rollout (recommended)
+Add QWED to one action at a time, such as running a query or sending a refund. For that action, check every request. The guide [How to implement AI guardrails, one action at a time](https://qwedai.tech/guides/implement-ai-guardrails) follows twelve queries through these steps.
 
-**Week 1: Canary (5% traffic)**
+### Step 1: shadow mode
+
+Run QWED beside the current path and log its decision, without acting on it:
 
 ```python
-import random
+def run_in_shadow(query):
+    try:
+        check = client.verify_sql(query, schema_ddl=SCHEMA, dialect="postgres")
+        log_decision(query, admitted=check.is_verified, status=check.status)
+    except Exception as e:
+        log_error(e)  # The application carries on: nothing is enforced yet
 
-def should_use_qwed():
-    return random.random() < 0.05  # 5% of requests
-
-if should_use_qwed():
-    result = client.verify_math(expression)
-else:
-    result = legacy_method(expression)
+    return database.run(query)
 ```
 
-**Week 2-3: Increase to 25%, then 50%** **Week 4: Full rollout (100%)**
+<Warning>
+Shadow mode protects nothing. Every query still runs, including the ones QWED would refuse. Use a database role that can only read while you watch.
+</Warning>
 
-### Option 2: shadow mode
+Read each refusal in the log. It is a gap in your setup (such as a table missing from the schema), a wrong query, or a query that should not run. Move on when you can explain all of them.
 
-Run QWED in parallel without affecting production:
+### Step 2: enforce on that action
+
+Run the action only when QWED admits it. An error, a timeout or an unreachable server counts as a refusal:
 
 ```python
-# Production path (existing)
-prod_result = existing_llm_call()
+def run_checked(query):
+    try:
+        admitted = client.verify_sql(query, schema_ddl=SCHEMA, dialect="postgres").is_verified
+    except Exception as e:
+        log_error(e)
+        admitted = False
 
-# Shadow QWED verification (doesn't affect result)
+    if admitted is not True:
+        raise PermissionError("QWED did not admit this query")
+    return database.run(query)
+```
+
+Decide who hears about a refused action, and make sure that no other code path runs it without the check.
+
+### Step 3: add the next action
+
+Repeat both steps for the next action.
+
+### Percentages and feature flags
+
+Checking a random share of requests is not a rollout of protection: if 5% of requests are checked, the other 95% run unchecked. A percentage is useful in shadow mode, to see how the check behaves under load.
+
+If a feature flag (LaunchDarkly, Split.io) turns enforcement on, requests are unchecked while it is off. When the flag cannot be read, enforce:
+
+```python
 try:
-    qwed_result = client.verify_math(expression)
-    log_comparison(prod_result, qwed_result)
-except Exception as e:
-    log_error(e)  # Don't fail production
+    enforce = feature_flags.is_enabled("qwed_enforcement")
+except Exception:
+    enforce = True
 
-return prod_result  # Always return existing result
-```
-
-### Option 3: feature flag
-
-Use feature flags (LaunchDarkly, Split.io):
-
-```python
-if feature_flags.is_enabled('qwed_verification', user_id):
-    result = client.verify_math(expression)
-else:
-    result = legacy_method(expression)
+result = run_checked(query) if enforce else run_in_shadow(query)
 ```
 
 ---
@@ -319,7 +333,7 @@ def verify_and_log(client, expression, user_id):
 - Run smoke tests
 - Check logs for errors
 - Monitor metrics
-- Gradual traffic ramp-up
+- Enforce on one action at a time
 
 ### After deploy
 
@@ -338,13 +352,15 @@ If issues occur:
 **1. Immediate Rollback:**
 
 ```python
-# Feature flag
-feature_flags.disable('qwed_verification')
+# Back to shadow mode: the action runs unchecked until you enforce again
+feature_flags.disable("qwed_enforcement")
 
 # Or: Revert deployment
 git revert HEAD
 git push
 ```
+
+Turning enforcement off removes the protection. If the action is costly to undo, stop the action instead, or send it to a person, until the check works again.
 
 **2. Investigate:**
 
@@ -356,15 +372,17 @@ git push
 
 - Patch issue
 - Test thoroughly
-- Gradual re-rollout
+- Watch in shadow mode, then enforce again
 
 ---
 
 ## Go-live checklist
 
-**Final checks before 100% rollout:**
+**Final checks before you enforce on an action:**
 
-- 7 days of stable canary deployment
+- Every refusal seen in shadow mode is explained
+- An error, a timeout and an unreachable server each refuse the action (test all three)
+- No other code path runs the action without the check
 - Error rate \< 0.1%
 - Performance acceptable (p95 \< 3s)
 - No security incidents
