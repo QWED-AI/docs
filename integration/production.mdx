@@ -88,8 +88,10 @@ Run QWED beside the current path and log its decision, without acting on it. The
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 
 shadow = ThreadPoolExecutor(max_workers=2)
+slots = BoundedSemaphore(100)  # checks running or waiting
 
 def check_and_log(query):
     try:
@@ -98,9 +100,14 @@ def check_and_log(query):
         log_decision(query, admitted=check.is_verified, response=check.result)
     except Exception as e:
         log_error(e)
+    finally:
+        slots.release()
 
 def run_in_shadow(query):
-    shadow.submit(check_and_log, query)
+    if slots.acquire(blocking=False):
+        shadow.submit(check_and_log, query)
+    else:
+        log_skipped(query)  # Too many checks are waiting
     return database.run(query)  # Nothing is enforced yet
 ```
 
