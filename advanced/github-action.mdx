@@ -129,14 +129,26 @@ The scan modes (`scan-code`, `verify-shell`, `scan-secrets`) read files from the
 | `verify-shell` | `**/*.sh` |
 | `scan-secrets` | `**/*.env`, `**/*.json`, `**/*.yaml`, `**/*.yml`, `**/*.toml`, `**/*.ini` |
 
-A scan is `VERIFIED` with `admission: ADMIT` only when all of the following hold:
+A scan is complete when all of the following hold:
 
 - At least one file was scanned across all the patterns. A single pattern that matches nothing doesn't deny the scan on its own.
 - Every pattern expanded without error.
 - Every matched file was read and, for `scan-code`, parsed as Python.
-- No findings were reported.
 
-Otherwise the verdict is `UNVERIFIABLE` with `admission: DENY` and an empty `proof_ref`. The step fails unless `fail_on_findings` is `"false"`. The following count as errors that deny the scan:
+A complete scan is `VERIFIED`, whatever it found:
+
+- With no findings, the result is `VERIFIED · ADMIT`.
+- With findings, the result is `VERIFIED · DENY`, with a `proof_ref` over what was found and where. From v7.1.0 to v18.0.0, findings gave `UNVERIFIABLE · DENY` with an empty `proof_ref`.
+
+A scan that isn't complete is `UNVERIFIABLE · DENY` with an empty `proof_ref`, even when it reported findings. `verify-process` is not a scan and stays `UNVERIFIABLE · DENY`.
+
+A `VERIFIED` scan shows only that a rule of the scan matched, or that none did, in the files it read. It doesn't show that the code is safe or can be exploited, or that a matched string is a live secret.
+
+<Warning>
+**Gate on `admission`, never on `verdict`.** In releases after v18.0.0, a complete scan with findings is `VERIFIED · DENY`. A workflow that treats `verdict == 'VERIFIED'` as a pass now passes such a scan when `fail_on_findings` is `"false"`. A workflow that looks for `UNVERIFIABLE` misses it. Use `steps.<id>.outputs.admission == 'ADMIT'` or `steps.<id>.outputs.verified == 'true'`, and always compare explicitly. Every output is text, so `DENY` and `false` count as true in a bare `if:`.
+</Warning>
+
+For a scan that isn't admitted, the step fails unless `fail_on_findings` is `"false"`. The following count as errors that make the scan incomplete:
 
 - No file scanned at all: every pattern matched nothing (`files_scanned` is `0`).
 - A matched file that can't be read.
@@ -192,9 +204,9 @@ A passing scan means no known dangerous pattern was found. It doesn't mean the c
 | `warnings_count` | Number of `scan-code` warnings: attribute access by a computed name, which is not checked and doesn't fail the scan (from v9.0.0) |
 | `badge_url` | URL for QWED verified badge |
 | `sarif_file` | Path to SARIF output file (if `output_format=sarif`) |
-| `verdict` | [Verification Context v1.0](/specs/verification-context) verdict: `VERIFIED`, `UNVERIFIABLE`, or `BLOCKED` (v7.1.0). Set by every action that reaches a result, even when the result then fails the step |
+| `verdict` | [Verification Context v1.0](/specs/verification-context) verdict: `VERIFIED`, `UNVERIFIABLE`, or `BLOCKED` (v7.1.0). Set by every action that reaches a result, even when the result then fails the step. `VERIFIED` doesn't mean safe: a complete scan with findings is `VERIFIED` with `admission` `DENY`, so gate on `admission`, never on this |
 | `admission` | Whether the Action admits the result: `ADMIT` or `DENY`. Gate downstream steps on this, not on `verified` alone (v7.1.0). It is not a signed result to pass on to another system |
-| `proof_ref` | `sha256:<64-hex>` evidence commitment. Set only when `verdict` is `VERIFIED`; empty otherwise (v7.1.0). Anyone can compute one, so it doesn't show who issued the result |
+| `proof_ref` | `sha256:<64-hex>` commitment to the evidence of every `VERIFIED` result, admitted or not; empty otherwise (v7.1.0). For a scan, the evidence includes any findings. Anyone can compute one, so it doesn't show who issued the result |
 | `verification_context` | Full Verification Context v1.0 document as compact JSON. Emitted only when `output_format` is `json` or `verification-context` (v7.1.0). The document is unsigned. See [The Verification Context document is unsigned](#the-verification-context-document-is-unsigned) |
 | `irac_score` | `verify-process` only: the share of IRAC steps found in the trace, from 0 to 1 |
 | `process_rate` | `verify-process` only: the share of the milestones found in the trace, from 0 to 1 |
@@ -228,6 +240,21 @@ An action that reaches a result sets `verdict`, `admission` and `proof_ref`, eve
 The Action has no issuer key, so its `verification_context` output is an unsigned v1.0 document with no `attestation`, even when its `admission` is `ADMIT`. A consumer that follows the [QWED Security integration contract](https://github.com/QWED-AI/qwed-verification/blob/main/docs/integration/qwed-security.md) treats it as `DENY`, and [`qwed context resolve`](/advanced/cli#qwed-context-resolve) refuses it with `attestation_required`. Use the `admission` output to gate later steps in the same workflow. Don't pass the document on to another system as an admitted result.
 
 In releases after v18.0.0, the document's `verifier_version` is the QWED package release, and `proof_ref` commits to it. From v7.1.0 to v18.0.0 it was always `"3.1.0"`. So a clean scan's `proof_ref` changes from one release to the next: compare each `proof_ref` with the document it came from, not with a value from another release. The SARIF report's tool version is also the package release, where v3.0 to v18.0.0 always wrote `"3.0.0"`.
+
+#### What a scan's document holds
+
+In releases after v18.0.0, the evidence of a complete scan holds `is_valid` (`true` only with no findings), `findings_count` and `files_scanned`. With findings, it also holds `findings`, which lists each finding's `file`, `type` and, where the scan has one, `line`. `scan-secrets` never gives a line. The list is sorted and holds the first 100 findings, and `findings_sha256` covers all of them. The document never holds the matched text or a finding's message, so a secret or a shell command doesn't reach it.
+
+The formal statement gives the scan type (`code`, `secrets` or `shell`) and counts, never file names:
+
+| Result | Formal statement |
+| --- | --- |
+| Complete, no findings | `QWED <type> scan of <N> file(s): no rule of the scan matched` |
+| Complete, with findings | `QWED <type> scan of <N> file(s): reported <N> finding(s) (<finding type> <count>, ...)` |
+| Errors | `QWED <type> scan was not completed: <N> error(s)` |
+| Nothing scanned | `QWED <type> scan was not completed: nothing was scanned` |
+
+The statement changed in releases after v18.0.0, so a clean scan's `proof_ref` differs from the one an earlier release gave. For `verify`, the statement reads `QWED <engine> verification` followed by `verified a result and admitted it`, `verified a result and did not admit it`, `could not verify the claim` or `was blocked`. From v7.1.0 to v18.0.0, it said "passed with no findings" for every `VERIFIED` result, including a claim proven false.
 
 ### How verify mode decides
 
