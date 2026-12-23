@@ -212,6 +212,8 @@ From v18.0.0, the Python `QWEDClient` and `QWEDAsyncClient` also refuse such a b
 
 In releases after v18.0.0, the TypeScript `QWEDClient` refuses such a `baseUrl` the same way. It throws `InsecureTransportError` unless you pass `allowInsecureHttp: true`. Such a client still doesn't fetch keys over plain http from another machine, so pass the server's keys as `jwks` to verify its attestations. See [Server address](/sdks/typescript#server-address).
 
+In releases after v18.0.0, the Go client refuses such a base URL on each API request, with an error that wraps `ErrInsecureTransport`, unless you add `qwed.WithAllowInsecureHTTP()`. That option never opens the key fetch: `GetJWKS` still returns `ErrInsecureKeyFetch`, so pin the server's keys with `WithJWKS` to verify its attestations. See [Server address](/sdks/go#server-address).
+
 | SDK | Error | Check a URL yourself |
 |-----|-------|----------------------|
 | Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |
