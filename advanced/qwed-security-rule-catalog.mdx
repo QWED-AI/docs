@@ -5,7 +5,7 @@ description: "Every QWED Security rule: definition, regex, trip example, and pas
 
 # QWED Security rule catalog
 
-Generated from `scan_rules.py` at rule set **qwed-security-ruleset/32**. Every rule ID used in a QWED annotation anchors here as `#<rule-id>`.
+Generated from `scan_rules.py` at rule set **qwed-security-ruleset/60**. Every rule ID used in a QWED annotation anchors here as `#<rule-id>`.
 
 This page intentionally contains live trip strings. Findings on it are covered by narrowly scoped base-branch policy entries (see `.qwed.yml`) — maintainer-controlled and always trusted. Config suppressions are applied FIRST with maintainer-wins precedence (issue #90): an inline `qwed-ignore` marker never shadows a policy entry that covers the same finding, so a voided inline marker (self-suppression on an introduced line) can no longer make a PR verdict worse than no marker at all. Inline markers remain author-controlled and are still voided on introduced lines — but the trip lines on this page need no markers at all: the base policy covers them.
 
@@ -33,9 +33,7 @@ Engine `pattern_scan` · category `dynamic_execution` · base action `BLOCK` · 
 
 eval() executes untrusted code. In agentic pipelines, LLM- or caller-controlled expressions reach this sink.
 
-```regex
-(?<![.\w])eval\s*\(
-```
+Regex: `(?<![.\w])eval\s*\(`
 
 Trips:
 
@@ -55,9 +53,7 @@ Engine `pattern_scan` · category `dynamic_execution` · base action `BLOCK` · 
 
 exec() executes untrusted code. In agentic pipelines, LLM- or caller-controlled expressions reach this sink.
 
-```regex
-(?<![.\w])exec\s*\(
-```
+Regex: `(?<![.\w])exec\s*\(`
 
 Trips:
 
@@ -77,9 +73,7 @@ Engine `pattern_scan` · category `dynamic_import` · base action `WARNING` · s
 
 Dynamic __import__() call should be reviewed.
 
-```regex
-\b__import__\s*\(
-```
+Regex: `\b__import__\s*\(`
 
 Trips:
 
@@ -99,9 +93,7 @@ Engine `pattern_scan` · category `code_generation` · base action `WARNING` · 
 
 compile() can be part of dynamic code generation.
 
-```regex
-(?<!re\.)(?<!regex\.)(?<!pattern\.)(?<!\.)\bcompile\s*\(
-```
+Regex: `(?<!re\.)(?<!regex\.)(?<!pattern\.)(?<!\.)\bcompile\s*\(`
 
 Trips:
 
@@ -121,9 +113,7 @@ Engine `pattern_scan` · category `shell_execution` · base action `BLOCK` · so
 
 os.system() shell execution primitive detected.
 
-```regex
-os\.system\s*\(
-```
+Regex: `os\.system\s*\(`
 
 Trips:
 
@@ -143,9 +133,7 @@ Engine `pattern_scan` · category `external_process` · base action `WARNING` ·
 
 subprocess invocation detected.
 
-```regex
-subprocess\.(call|run|Popen|check_output)\s*\(
-```
+Regex: `subprocess\.(call|run|Popen|check_output)\s*\(`
 
 Trips:
 
@@ -165,9 +153,7 @@ Engine `pattern_scan` · category `shell_execution` · base action `BLOCK` · so
 
 os.popen() shell execution primitive detected.
 
-```regex
-os\.popen\s*\(
-```
+Regex: `os\.popen\s*\(`
 
 Trips:
 
@@ -187,9 +173,7 @@ Engine `pattern_scan` · category `path_traversal` · base action `BLOCK` · sou
 
 Path traversal sequence detected.
 
-```regex
-\.\./\.\./\.\./
-```
+Regex: `\.\./\.\./\.\./`
 
 Trips:
 
@@ -209,9 +193,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Hardcoded credential-like material detected.
 
-```regex
-(?i)\b(\w*)(password|passwd|pwd|secret|key|token|auth|uri|dsn|connstring|conn_string|url)(\w*)\s*=\s*[fFrRbBuU]{0,2}[\"\\\'][^\"\\\s]{16,}[\"\\\']
-```
+Regex: `(?i)(?:\b(?:(?=\w*?(?:(?:password|passwd|pwd|secret|key|token|(?:oauth|auth(?!or(?!i[sz]))))|(?:uri|dsn|conn_?string|url)))\w++|(?<!\w-)(?=(?:\w++-)*?(?:(?:password|passwd|pwd|secret|key|token|(?:oauth|auth(?!or(?!i[sz]))))|(?:uri|dsn|conn_?string|url))(?!\w))\w++(?:-\w++)*+)\s*=\s*[fFrRbBuU]{0,2}["\\']|(?:\b(?<!\w-{0})(?<!\w-{1})(?<!\w-{2})(?<!\w-{3})(?<!\w-{4})(?<!\w-{5})(?<!\w-{6})(?<!\w-{7})(?<!\w-{8})(?<!\w-{9})(?<!\w-{10})(?<!\w-{11})(?<!\w-{12})(?<!\w-{13})(?<!\w-{14})(?<!\w-{15})(?<!\w-{16})(?<!-{17})|(?<![\w-])-{17,}+(?=\w))(?=[\w-]*?author)[\w-]*+\s*=\s*[fFrRbBuU]{0,2}["\\'](?=(?:ak\-|pk\-|ghp_|gho_|glpat\-|xox|eyj|akia|sk\-live|sk\-test\-secret|\-\-\-\-\-begin)))[^"\\\s]{16,}["\\']`
 
 Trips:
 
@@ -231,9 +213,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Hardcoded credential-like material in dictionary/config literal detected.
 
-```regex
-(?i)[\"\\\']\w*(password|passwd|pwd|secret|key|token|auth|uri|dsn|connstring|conn_string|url)\w*[\"\\\']\s*:\s*[fFrRbBuU]{0,2}[\"\\\'][^\"\\\s]{16,}[\"\\\']
-```
+Regex: `(?i)(?:["\\'](?:(?=\w*?(?:(?:password|passwd|pwd|secret|key|token|(?:oauth|auth(?!or(?!i[sz]))))|(?:uri|dsn|conn_?string|url)))\w++|(?<!\w-)(?=(?:\w++-)*?(?:(?:password|passwd|pwd|secret|key|token|(?:oauth|auth(?!or(?!i[sz]))))|(?:uri|dsn|conn_?string|url))(?!\w))\w++(?:-\w++)*+)["\\']\s*:\s*[fFrRbBuU]{0,2}["\\']|["\\'](?=[\w-]*?author)[\w-]*+["\\']\s*:\s*[fFrRbBuU]{0,2}["\\'](?=(?:ak\-|pk\-|ghp_|gho_|glpat\-|xox|eyj|akia|sk\-live|sk\-test\-secret|\-\-\-\-\-begin)))[^"\\\s]{16,}["\\']`
 
 Trips:
 
@@ -253,9 +233,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Credential embedded in URL userinfo (user:pass@) — the value is a connection string, not a reference.
 
-```regex
-(?i)[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\':/?#\[\]]*:(?![0-9]+(?:[/?#]|[\"\\\']))[^\s\"\\\'@]+@(?!(?a:sha1:[0-9a-f]{40}|sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})[\"\\\'])[^\s\"\\\']*[\"\\\']
-```
+Regex: `(?i)[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\':/?#\[\]]*:(?![0-9]+(?:[/?#]|[\"\\\']))[^\s\"\\\'@]+@(?!(?a:sha1:[0-9a-f]{40}|sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})[\"\\\'])[^\s\"\\\']*[\"\\\']`
 
 Trips:
 
@@ -275,9 +253,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Credential in URL query or fragment parameter (?token=…, #password=…).
 
-```regex
-(?i)[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\']*[?&#](?:api[_-]?key|apikey|token|secret|password|passwd|pwd|access[_-]?token|auth|credential|sig|signature|private[_-]?key)=[^&\"\\\'&]+(?:[\"\\\'&]|$)
-```
+Regex: `(?i)[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\']*[?&#](?:api[_-]?key|apikey|token|secret|password|passwd|pwd|access[_-]?token|auth|credential|sig|signature|private[_-]?key)=[^&\"\\\'&]+(?:[\"\\\'&]|$)`
 
 Trips:
 
@@ -297,9 +273,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Credential-shaped value on an unknown URL parameter — unknown names with key-material values are secrets.
 
-```regex
-[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\']*[?&#][A-Za-z0-9_\-]+=[A-Za-z0-9_\-=%+./]{16,}(?:[\"\\\'&]|$)
-```
+Regex: `[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\']*[?&#][A-Za-z0-9_\-]+=[A-Za-z0-9_\-=%+./]{16,}(?:[\"\\\'&]|$)`
 
 Trips:
 
@@ -319,9 +293,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Credential material embedded in URL path segment (/bearer/\<token>, /reset/\<secret>).
 
-```regex
-[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\'?#]*?/(?i:(?:bearer|reset|access|secret|password|passwd|credential|signature|api[_-]?key|token))s?/(?=[A-Za-z0-9_\-]*[a-z])(?=[A-Za-z0-9_\-]*[A-Z])(?=[A-Za-z0-9_\-]*[0-9])[A-Za-z0-9_\-]{20,}(?:[\"\\\']|/|[?#])
-```
+Regex: `[\"\\\'][a-z][a-z0-9+.-]*://[^\s\"\\\'?#]*?/(?i:(?:bearer|reset|access|secret|password|passwd|credential|signature|api[_-]?key|token))s?/(?=[A-Za-z0-9_\-]*[a-z])(?=[A-Za-z0-9_\-]*[A-Z])(?=[A-Za-z0-9_\-]*[0-9])[A-Za-z0-9_\-]{20,}(?:[\"\\\']|/|[?#])`
 
 Trips:
 
@@ -341,9 +313,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 OpenAI-style secret token detected.
 
-```regex
-(?i)sk-[a-zA-Z0-9]{20,}
-```
+Regex: `(?i)(?:sk-[a-zA-Z0-9]{20,}|(?<!\w)sk-live-[a-zA-Z0-9_-]{8,})`
 
 Trips:
 
@@ -363,9 +333,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 GitHub token-like secret detected.
 
-```regex
-(?i)ghp_[a-zA-Z0-9]{36}
-```
+Regex: `(?i)ghp_[a-zA-Z0-9]{36}`
 
 Trips:
 
@@ -385,9 +353,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 GitHub fine-grained personal access token detected.
 
-```regex
-github_pat_[A-Za-z0-9_]{22,}
-```
+Regex: `github_pat_[A-Za-z0-9_]{22,}`
 
 Trips:
 
@@ -407,9 +373,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 GitHub OAuth/server-to-server token detected.
 
-```regex
-gh[ousr]_[A-Za-z0-9]{36,}
-```
+Regex: `gh[ousr]_[A-Za-z0-9]{36,}`
 
 Trips:
 
@@ -429,9 +393,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 GitLab personal access token detected.
 
-```regex
-glpat-[A-Za-z0-9_\-]{20,}
-```
+Regex: `glpat-[A-Za-z0-9_\-]{20,}`
 
 Trips:
 
@@ -451,9 +413,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Slack token detected.
 
-```regex
-xox[baprs]-[A-Za-z0-9\-]{10,}
-```
+Regex: `xox[baprs]-[A-Za-z0-9\-]{10,}`
 
 Trips:
 
@@ -473,9 +433,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Stripe live secret key detected.
 
-```regex
-[sr]k_live_[A-Za-z0-9]{16,}
-```
+Regex: `[sr]k_live_[A-Za-z0-9]{16,}`
 
 Trips:
 
@@ -495,9 +453,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Anthropic API key detected.
 
-```regex
-sk-ant-[A-Za-z0-9_\-]{20,}
-```
+Regex: `sk-ant-[A-Za-z0-9_\-]{20,}`
 
 Trips:
 
@@ -517,9 +473,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Google API key detected.
 
-```regex
-AIza[0-9A-Za-z_\-]{35}
-```
+Regex: `AIza[0-9A-Za-z_\-]{35}`
 
 Trips:
 
@@ -539,9 +493,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `WARNING` · 
 
 JWT-like token detected; verify it is not a live credential.
 
-```regex
-eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}
-```
+Regex: `eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{5,}`
 
 Trips:
 
@@ -561,9 +513,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 AWS access-key-like secret detected.
 
-```regex
-(?i)AKIA[A-Z0-9]{16}
-```
+Regex: `(?i)AKIA[A-Z0-9]{16}`
 
 Trips:
 
@@ -583,9 +533,7 @@ Engine `pattern_scan` · category `secret_exposure` · base action `BLOCK` · so
 
 Private key material detected — a committed PEM/DER key block is a credential, whatever the file's name or extension.
 
-```regex
------BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----
-```
+Regex: `-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----`
 
 Trips:
 
@@ -605,9 +553,7 @@ Engine `pattern_scan` · category `sql_injection` · base action `WARNING` · so
 
 Potential SQL query interpolation via f-string.
 
-```regex
-f[\"'].*SELECT.*\{
-```
+Regex: `f[\"'].*SELECT.*\{`
 
 Trips:
 
@@ -627,9 +573,7 @@ Engine `pattern_scan` · category `sql_injection` · base action `WARNING` · so
 
 Potential SQL query interpolation via f-string.
 
-```regex
-f[\"'].*INSERT.*\{
-```
+Regex: `f[\"'].*INSERT.*\{`
 
 Trips:
 
@@ -649,9 +593,7 @@ Engine `pattern_scan` · category `sql_injection` · base action `WARNING` · so
 
 Potential SQL query interpolation via f-string.
 
-```regex
-f[\"'].*DELETE.*\{
-```
+Regex: `f[\"'].*DELETE.*\{`
 
 Trips:
 
@@ -671,9 +613,7 @@ Engine `pattern_scan` · category `sql_injection` · base action `WARNING` · so
 
 Potential SQL query interpolation via f-string.
 
-```regex
-f[\"'].*UPDATE.*\{
-```
+Regex: `f[\"'].*UPDATE.*\{`
 
 Trips:
 
@@ -693,9 +633,7 @@ Engine `pattern_scan` · category `unsafe_deserialization` · base action `BLOCK
 
 pickle deserialization executes embedded code — treat pickle input as code execution, especially in agent pipelines.
 
-```regex
-pickle\.loads?\s*\(
-```
+Regex: `pickle\.loads?\s*\(`
 
 Trips:
 
@@ -709,37 +647,13 @@ Passes:
 obj = json.loads(text)
 ```
 
-### yaml-load
-
-Engine `pattern_scan` · category `unsafe_deserialization` · base action `WARNING` · source: `PATTERN_RULES`
-
-yaml.load without an explicit Loader is unsafe — and raises TypeError on PyYAML >= 6.0.1. Use yaml.safe_load.
-
-```regex
-yaml\.load\s*\((?!.*Loader)
-```
-
-Trips:
-
-```python
-cfg = yaml.load(stream)
-```
-
-Passes:
-
-```python
-cfg = yaml.safe_load(stream)
-```
-
 ### marshal-load
 
 Engine `pattern_scan` · category `unsafe_deserialization` · base action `BLOCK` · source: `PATTERN_RULES`
 
 marshal deserialization can execute untrusted state.
 
-```regex
-marshal\.loads?\s*\(
-```
+Regex: `marshal\.loads?\s*\(`
 
 Trips:
 
@@ -759,9 +673,7 @@ Engine `pattern_scan` · category `unsafe_deserialization` · base action `WARNI
 
 shelve uses pickle under the hood and needs trust review.
 
-```regex
-shelve\.open\s*\(
-```
+Regex: `shelve\.open\s*\(`
 
 Trips:
 
@@ -781,9 +693,7 @@ Engine `pattern_scan` · category `network_binding` · base action `WARNING` · 
 
 Binding to 0.0.0.0 exposes the service broadly.
 
-```regex
-(?<![\d.])0\.0\.0\.0(?!\d|\.\d|/\d)
-```
+Regex: `(?<![\d.])0\.0\.0\.0(?!\d|\.\d|/\d)`
 
 Trips:
 
@@ -803,9 +713,7 @@ Engine `pattern_scan` · category `insecure_random` · base action `WARNING` · 
 
 Non-cryptographic random usage detected.
 
-```regex
-random\.(random|randint|choice|shuffle)\s*\(
-```
+Regex: `random\.(random|randint|choice|shuffle)\s*\(`
 
 Trips:
 
@@ -825,9 +733,7 @@ Engine `pattern_scan` · category `insecure_tempfile` · base action `WARNING` �
 
 tempfile.mktemp() is vulnerable to race conditions.
 
-```regex
-tempfile\.mktemp\s*\(
-```
+Regex: `tempfile\.mktemp\s*\(`
 
 Trips:
 
@@ -847,9 +753,7 @@ Engine `pattern_scan` · category `weak_assert_validation` · base action `WARNI
 
 assert should not be the only input-validation boundary.
 
-```regex
-^\s*assert\s+.*\b(request|input|param|arg|user|data|payload)\b
-```
+Regex: `^\s*assert\s+.*\b(request|input|param|arg|user|data|payload)\b`
 
 Trips:
 
@@ -869,9 +773,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Password-like secret found in configuration.
 
-```regex
-(?i)(password|passwd|pwd)\s*[:=]\s*[\"']?(?![\"']?\$)\S+
-```
+Regex: `(?i)(password|passwd|pwd)\s*[:=]\s*[\"']?(?![\"']?\$)\S+`
 
 Trips:
 
@@ -891,9 +793,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Secret-like material found in configuration.
 
-```regex
-(?i)(secret|api[_-]?key|token|auth)\s*[:=]\s*[\"']?(?![\"']?\$)\S{8,}
-```
+Regex: `(?i)(secret|api[_-]?key|token|auth)\s*[:=]\s*[\"']?(?![\"']?\$)\S{8,}`
 
 Trips:
 
@@ -913,9 +813,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Private key material found in configuration.
 
-```regex
-(?i)BEGIN\s+(RSA|DSA|EC|OPENSSH)\s+PRIVATE\s+KEY
-```
+Regex: `(?i)BEGIN\s+(RSA|DSA|EC|OPENSSH)\s+PRIVATE\s+KEY`
 
 Trips:
 
@@ -935,9 +833,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Connection URL contains embedded credentials.
 
-```regex
-(?i)(?:(?:mysql|postgres|mongodb|redis)://\S[^\s:]*:(?!(?a:\$\{[A-Za-z_][A-Za-z0-9_]*\}|<[A-Za-z_][A-Za-z0-9_-]*>)@[^\s@]*(?:\s|$))(?:(?!(?:mysql|postgres|mongodb|redis)://)\S)+@)|(?:://[^\s\"'`:/?#\[\]]*:(?![0-9]+[/?#])(?!(?a:\$\{[A-Za-z_][A-Za-z0-9_]*\}|<[A-Za-z_][A-Za-z0-9_-]*>)@[^\s@]*(?:\s|$))(?:[^\s\"'`:@]|:(?!//))+@(?!(?a:sha1:[0-9a-f]{40}|sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})(?:[\s\"'`]|$|[,\]}][^\s@]*(?:\s|$))))
-```
+Regex: ``(?i)(?:(?:mysql|postgres|mongodb|redis)://\S[^\s:]*:(?!(?a:\$\{[A-Za-z_][A-Za-z0-9_]*\}|<[A-Za-z_][A-Za-z0-9_-]*>)@[^\s@]*(?:\s|$))(?:(?!(?:mysql|postgres|mongodb|redis)://)\S)+@)|(?:://[^\s\"'`:/?#\[\]]*:(?![0-9]+[/?#])(?!(?a:\$\{[A-Za-z_][A-Za-z0-9_]*\}|<[A-Za-z_][A-Za-z0-9_-]*>)@[^\s@]*(?:\s|$))(?:[^\s\"'`:@]|:(?!//))+@(?!(?a:sha1:[0-9a-f]{40}|sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})(?:[\s\"'`]|$|[,\]}][^\s@]*(?:\s|$))))``
 
 Trips:
 
@@ -957,9 +853,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 GitHub fine-grained personal access token in configuration.
 
-```regex
-github_pat_[A-Za-z0-9_]{22,}
-```
+Regex: `github_pat_[A-Za-z0-9_]{22,}`
 
 Trips:
 
@@ -979,9 +873,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 GitLab personal access token in configuration.
 
-```regex
-glpat-[A-Za-z0-9_\-]{20,}
-```
+Regex: `glpat-[A-Za-z0-9_\-]{20,}`
 
 Trips:
 
@@ -1001,9 +893,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Slack token in configuration.
 
-```regex
-xox[baprs]-[A-Za-z0-9\-]{10,}
-```
+Regex: `xox[baprs]-[A-Za-z0-9\-]{10,}`
 
 Trips:
 
@@ -1023,9 +913,7 @@ Engine `secret_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 Stripe live secret key in configuration.
 
-```regex
-[sr]k_live_[A-Za-z0-9]{16,}
-```
+Regex: `[sr]k_live_[A-Za-z0-9]{16,}`
 
 Trips:
 
@@ -1045,9 +933,7 @@ Engine `verification_integrity` · category `fail_open` · base action `WARNING`
 
 Multi-condition guard may be implicitly fail-open: if a middle field is None/missing, the entire check is skipped. Prefer checking each field independently.
 
-```regex
-if\s+\w+\s+and\s+\w+\s+and\s+(?:not\s+)?\w+
-```
+Regex: `if\s+\w+\s+and\s+\w+\s+and\s+(?:not\s+)?\w+`
 
 Trips:
 
@@ -1067,9 +953,7 @@ Engine `verification_integrity` · category `information_disclosure` · base act
 
 str(exc) may leak internal stack traces, file paths, or credentials to API clients. Use a sanitized error message instead.
 
-```regex
-str\s*\(\s*(?:exc|exception|err|error)\s*\)
-```
+Regex: `str\s*\(\s*(?:exc|exception|err|error)\s*\)`
 
 Trips:
 
@@ -1089,9 +973,7 @@ Engine `verification_integrity` · category `error_suppression` · base action `
 
 Empty except block silently swallows errors. This can hide security failures and verification boundary violations.
 
-```regex
-except\s+\w[\w.]*\s*:\s*\n\s*(pass\b[ \t]*(?:#[^\n]*)?\r?$)
-```
+Regex: `except\s+\w[\w.]*\s*:\s*\n\s*(pass\b[ \t]*(?:#[^\n]*)?\r?$)`
 
 Trips:
 
@@ -1113,9 +995,7 @@ Engine `codeguard` · category `dynamic_execution` · base action `BLOCK` · sou
 
 getattr() on builtins enables sandbox escape and hidden code execution. Note: __builtins__ is a dict at module scope, a module in __main__ — both forms signal evasion.
 
-```regex
-getattr\s*\(\s*(?:__builtins__|builtins)
-```
+Regex: `getattr\s*\(\s*(?:__builtins__|builtins)`
 
 Trips:
 
@@ -1135,9 +1015,7 @@ Engine `codeguard` · category `dynamic_execution` · base action `BLOCK` · sou
 
 Direct __builtins__.__dict__ access enables hidden function lookup.
 
-```regex
-__builtins__\s*\.\s*__dict__\s*\[
-```
+Regex: `__builtins__\s*\.\s*__dict__\s*\[`
 
 Trips:
 
@@ -1157,9 +1035,7 @@ Engine `codeguard` · category `obfuscation` · base action `WARNING` · source:
 
 base64-decoded payload detected; decoded content is unscannable and requires review.
 
-```regex
-(?:base64\s*\.\s*)?b64decode\s*\(
-```
+Regex: `(?:base64\s*\.\s*)?b64decode\s*\(`
 
 Trips:
 
@@ -1179,9 +1055,7 @@ Engine `codeguard` · category `obfuscation` · base action `WARNING` · source:
 
 chr() string concatenation is a common obfuscation technique.
 
-```regex
-chr\s*\(\s*\d+\s*\)\s*\+\s*chr\s*\(
-```
+Regex: `chr\s*\(\s*\d+\s*\)\s*\+\s*chr\s*\(`
 
 Trips:
 
@@ -1201,9 +1075,7 @@ Engine `shell_safety` · category `shell_execution` · base action `BLOCK` · so
 
 Pipe-to-shell pattern detected.
 
-```regex
-curl\s+.*\|\s*(bash|sh|zsh)
-```
+Regex: `curl\s+.*\|\s*(bash|sh|zsh)`
 
 Trips:
 
@@ -1223,9 +1095,7 @@ Engine `shell_safety` · category `shell_execution` · base action `BLOCK` · so
 
 Pipe-to-shell pattern detected.
 
-```regex
-wget\s+.*\|\s*(bash|sh|zsh)
-```
+Regex: `wget\s+.*\|\s*(bash|sh|zsh)`
 
 Trips:
 
@@ -1245,9 +1115,7 @@ Engine `shell_safety` · category `permission_broadening` · base action `WARNIN
 
 chmod 777 grants overly broad permissions.
 
-```regex
-chmod\s+777
-```
+Regex: `chmod\s+777`
 
 Trips:
 
@@ -1267,9 +1135,7 @@ Engine `shell_safety` · category `privilege_escalation` · base action `BLOCK` 
 
 setuid bit can introduce privilege-escalation paths.
 
-```regex
-chmod\s+\+s
-```
+Regex: `chmod\s+\+s`
 
 Trips:
 
@@ -1289,9 +1155,7 @@ Engine `shell_safety` · category `disk_write` · base action `BLOCK` · source:
 
 Direct disk write detected.
 
-```regex
-dd\s+if=.*of=/dev/
-```
+Regex: `dd\s+if=.*of=/dev/`
 
 Trips:
 
@@ -1311,9 +1175,7 @@ Engine `js_patterns` · category `dynamic_execution` · base action `BLOCK` · s
 
 DYNAMIC_EXECUTION_BOUNDARY violation: eval in JavaScript enables arbitrary code execution.
 
-```regex
-\beval\s*\(
-```
+Regex: `\beval\s*\(`
 
 Trips:
 
@@ -1333,9 +1195,7 @@ Engine `js_patterns` · category `xss` · base action `BLOCK` · source: `JS_PAT
 
 XSS_BOUNDARY violation: innerHTML assignment enables XSS attacks.
 
-```regex
-\.innerHTML\s*=
-```
+Regex: `\.innerHTML\s*=`
 
 Trips:
 
@@ -1355,9 +1215,7 @@ Engine `js_patterns` · category `xss` · base action `WARNING` · source: `JS_P
 
 XSS_BOUNDARY violation: document.write can introduce XSS.
 
-```regex
-document\.write\s*\(
-```
+Regex: `document\.write\s*\(`
 
 Trips:
 
@@ -1377,9 +1235,7 @@ Engine `js_patterns` · category `xss` · base action `BLOCK` · source: `JS_PAT
 
 XSS_BOUNDARY violation: React dangerouslySetInnerHTML bypasses XSS protection.
 
-```regex
-dangerouslySetInnerHTML
-```
+Regex: `dangerouslySetInnerHTML`
 
 Trips:
 
@@ -1399,9 +1255,7 @@ Engine `js_patterns` · category `prototype_pollution` · base action `BLOCK` ·
 
 PROTOTYPE_POLLUTION_BOUNDARY violation: prototype pollution vector detected.
 
-```regex
-__proto__
-```
+Regex: `__proto__`
 
 Trips:
 
@@ -1421,9 +1275,7 @@ Engine `js_patterns` · category `prototype_pollution` · base action `WARNING` 
 
 PROTOTYPE_POLLUTION_BOUNDARY violation: prototype pollution via constructor.
 
-```regex
-constructor\s*\[\s*[\x27\x22]prototype
-```
+Regex: `constructor\s*\[\s*[\x27\x22]prototype`
 
 Trips:
 
@@ -1443,9 +1295,7 @@ Engine `js_patterns` · category `dynamic_execution` · base action `BLOCK` · s
 
 DYNAMIC_EXECUTION_BOUNDARY violation: new Function is equivalent to eval.
 
-```regex
-new\s+Function\s*\(
-```
+Regex: `new\s+Function\s*\(`
 
 Trips:
 
@@ -1465,9 +1315,7 @@ Engine `js_patterns` · category `dynamic_execution` · base action `WARNING` ·
 
 setTimeout with a string arg evaluates code (and throws TypeError in Node.js — pass a function callback).
 
-```regex
-setTimeout\s*\(\s*[\x27\x22]
-```
+Regex: `setTimeout\s*\(\s*[\x27\x22]`
 
 Trips:
 
@@ -1487,9 +1335,7 @@ Engine `js_patterns` · category `dynamic_execution` · base action `WARNING` ·
 
 DYNAMIC_EXECUTION_BOUNDARY violation: setInterval with string arg executes code.
 
-```regex
-setInterval\s*\(\s*[\x27\x22]
-```
+Regex: `setInterval\s*\(\s*[\x27\x22]`
 
 Trips:
 
@@ -1505,13 +1351,11 @@ setInterval(tick, 1000)
 
 ### js-child-process
 
-Engine `js_patterns` · category `shell_execution` · base action `WARNING` · source: `JS_PATTERN_RULES`
+Engine `js_patterns` · category `shell_execution` · base action `INFO` · source: `JS_PATTERN_RULES`
 
-SHELL_EXECUTION_BOUNDARY violation: child_process module enables shell execution.
+SHELL_EXECUTION_BOUNDARY: child_process is used. Request data reaching a command or a shell is reported by the JS/TS taint analysis; review other untrusted input passed to it.
 
-```regex
-child_process
-```
+Regex: `child_process`
 
 Trips:
 
@@ -1531,9 +1375,7 @@ Engine `js_patterns` · category `shell_execution` · base action `BLOCK` · sou
 
 child_process exec with string concatenation or template interpolation enables command injection.
 
-```regex
-\bexec(?:Sync)?\s*\(\s*(?:[^)]*\+|[^)]*\$\{)
-```
+Regex: `\bexec(?:Sync)?\s*\(\s*(?:[^)]*\+|[^)]*\$\{)`
 
 Trips:
 
@@ -1553,9 +1395,7 @@ Engine `js_patterns` · category `path_traversal` · base action `WARNING` · so
 
 PATH_TRAVERSAL_BOUNDARY violation: direct fs require enables file system access.
 
-```regex
-require\s*\(\s*[\x27\x22]fs[\x27\x22]\s*\)
-```
+Regex: `require\s*\(\s*[\x27\x22]fs[\x27\x22]\s*\)`
 
 Trips:
 
@@ -1575,9 +1415,7 @@ Engine `go_patterns` · category `shell_execution` · base action `BLOCK` · sou
 
 SHELL_EXECUTION_BOUNDARY violation: exec.Command invoking a shell interpreter enables command injection.
 
-```regex
-\bexec\.Command(?:Context)?\s*\(\s*(?:\"|`)\s*(?:sh|bash|zsh|cmd|powershell)(?:\"|`)\s*,
-```
+Regex: ``\bexec\.Command(?:Context)?\s*\(\s*(?:\"|`)\s*(?:sh|bash|zsh|cmd|powershell)(?:\"|`)\s*,``
 
 Trips:
 
@@ -1597,9 +1435,7 @@ Engine `go_patterns` · category `external_process` · base action `WARNING` · 
 
 EXTERNAL_PROCESS_BOUNDARY: exec.Command launches an external process; verify arguments are not attacker-controlled.
 
-```regex
-\bexec\.Command(?:Context)?\s*\(
-```
+Regex: `\bexec\.Command(?:Context)?\s*\(`
 
 Trips:
 
@@ -1619,9 +1455,7 @@ Engine `go_patterns` · category `low_level_module` · base action `WARNING` · 
 
 LOW_LEVEL_BOUNDARY: importing "unsafe" disables Go type-safety guarantees.
 
-```regex
-import\s+(?:\w+\s+)?\"unsafe\"
-```
+Regex: `import\s+(?:\w+\s+)?\"unsafe\"`
 
 Trips:
 
@@ -1641,9 +1475,7 @@ Engine `go_patterns` · category `low_level_module` · base action `WARNING` · 
 
 LOW_LEVEL_BOUNDARY: unsafe.Pointer bypasses type safety; requires memory-safety review.
 
-```regex
-\bunsafe\.Pointer\b
-```
+Regex: `\bunsafe\.Pointer\b`
 
 Trips:
 
@@ -1663,9 +1495,7 @@ Engine `go_patterns` · category `sql_injection` · base action `WARNING` · sou
 
 SQL_INJECTION_BOUNDARY: SQL built by string concatenation; use parameterized queries.
 
-```regex
-\.(?:Query|QueryRow|Exec)(?:Context)?\s*\(\s*[^)]*\+
-```
+Regex: `\.(?:Query|QueryRow|Exec)(?:Context)?\s*\(\s*[^)]*\+`
 
 Trips:
 
@@ -1685,9 +1515,7 @@ Engine `go_patterns` · category `sql_injection` · base action `WARNING` · sou
 
 SQL_INJECTION_BOUNDARY: SQL built with fmt.Sprintf; use parameterized queries.
 
-```regex
-\.(?:Query|QueryRow|Exec)(?:Context)?\s*\(\s*fmt\.Sprintf\s*\(
-```
+Regex: `\.(?:Query|QueryRow|Exec)(?:Context)?\s*\(\s*fmt\.Sprintf\s*\(`
 
 Trips:
 
@@ -1707,9 +1535,7 @@ Engine `go_patterns` · category `network_binding` · base action `BLOCK` · sou
 
 NETWORK_BOUNDARY: TLS certificate verification disabled; enables man-in-the-middle attacks.
 
-```regex
-InsecureSkipVerify\s*:\s*true
-```
+Regex: `InsecureSkipVerify\s*:\s*true`
 
 Trips:
 
@@ -1729,9 +1555,7 @@ Engine `go_patterns` · category `insecure_random` · base action `WARNING` · s
 
 MD5 is cryptographically broken; use SHA-256 or stronger for security purposes.
 
-```regex
-import\s+\"crypto/md5\"|\bmd5\.New\s*\(
-```
+Regex: `import\s+\"crypto/md5\"|\bmd5\.New\s*\(`
 
 Trips:
 
@@ -1751,9 +1575,7 @@ Engine `go_patterns` · category `insecure_random` · base action `WARNING` · s
 
 SHA-1 is cryptographically weak; use SHA-256 or stronger for security purposes.
 
-```regex
-import\s+\"crypto/sha1\"|\bsha1\.New\s*\(
-```
+Regex: `import\s+\"crypto/sha1\"|\bsha1\.New\s*\(`
 
 Trips:
 
@@ -1773,9 +1595,7 @@ Engine `go_patterns` · category `xss` · base action `WARNING` · source: `GO_P
 
 XSS_BOUNDARY: template.HTML marks content as safe and bypasses auto-escaping; verify it is not user-controlled.
 
-```regex
-\btemplate\.HTML\s*\(
-```
+Regex: `\btemplate\.HTML\s*\(`
 
 Trips:
 
@@ -1795,9 +1615,7 @@ Engine `go_patterns` · category `secret_exposure` · base action `BLOCK` · sou
 
 SECRET_EXPOSURE_BOUNDARY: hardcoded credential-like material detected.
 
-```regex
-(?i)\b\w*(password|passwd|secret|api_?key|auth_?token)\w*\s*[:=]\s*\"[^\"]{16,}\"
-```
+Regex: `(?i)\b(?=\w*(password|passwd|secret|api_?key|auth_?token))\w++\s*[:=]\s*\"[^\"]{16,}\"`
 
 Trips:
 
@@ -1817,9 +1635,7 @@ Engine `rust_patterns` · category `low_level_module` · base action `WARNING` �
 
 LOW_LEVEL_BOUNDARY: unsafe block disables Rust memory-safety guarantees; audit for UB.
 
-```regex
-\bunsafe\s*\{
-```
+Regex: `\bunsafe\s*\{`
 
 Trips:
 
@@ -1839,9 +1655,7 @@ Engine `rust_patterns` · category `low_level_module` · base action `WARNING` �
 
 LOW_LEVEL_BOUNDARY: unsafe fn/impl/trait shifts safety proof obligations to every caller.
 
-```regex
-\bunsafe\s+(?:fn|impl|trait)\b
-```
+Regex: `\bunsafe\s+(?:fn|impl|trait)\b`
 
 Trips:
 
@@ -1861,9 +1675,7 @@ Engine `rust_patterns` · category `shell_execution` · base action `BLOCK` · s
 
 SHELL_EXECUTION_BOUNDARY violation: Command::new invoking a shell interpreter enables command injection.
 
-```regex
-Command::new\s*\(\s*(?:\"|')(?:sh|bash|zsh|cmd|powershell)(?:\"|')\s*\)
-```
+Regex: `Command::new\s*\(\s*(?:\"|')(?:sh|bash|zsh|cmd|powershell)(?:\"|')\s*\)`
 
 Trips:
 
@@ -1883,9 +1695,7 @@ Engine `rust_patterns` · category `external_process` · base action `WARNING` �
 
 EXTERNAL_PROCESS_BOUNDARY: Command::new launches an external process; verify arguments are not attacker-controlled.
 
-```regex
-\b(?:std::process::)?Command::new\s*\(
-```
+Regex: `\b(?:std::process::)?Command::new\s*\(`
 
 Trips:
 
@@ -1905,9 +1715,7 @@ Engine `rust_patterns` · category `low_level_module` · base action `WARNING` �
 
 LOW_LEVEL_BOUNDARY: mem::transmute reinterprets memory across types; requires unsafe and careful review.
 
-```regex
-\b(?:std::mem::)?transmute\s*(?:::|<|\()
-```
+Regex: `\b(?:std::mem::)?transmute\s*(?:::|<|\()`
 
 Trips:
 
@@ -1927,9 +1735,7 @@ Engine `rust_patterns` · category `sql_injection` · base action `WARNING` · s
 
 SQL_INJECTION_BOUNDARY: SQL built with format!; use parameterized queries.
 
-```regex
-\.(?:execute|query|fetch\w*|prepare)?\s*\(\s*&?\s*format!\s*\(
-```
+Regex: `\.(?:execute|query|fetch\w*|prepare)?\s*\(\s*&?\s*format!\s*\(`
 
 Trips:
 
@@ -1949,9 +1755,7 @@ Engine `rust_patterns` · category `sql_injection` · base action `WARNING` · s
 
 SQL_INJECTION_BOUNDARY: SQL built by string concatenation; use parameterized queries.
 
-```regex
-\.(?:execute|query|fetch\w*)\s*\(\s*[^)]*\+\s*
-```
+Regex: `\.(?:execute|query|fetch\w*)\s*\(\s*[^)]*\+\s*`
 
 Trips:
 
@@ -1971,9 +1775,7 @@ Engine `rust_patterns` · category `insecure_random` · base action `WARNING` ·
 
 MD5 is cryptographically broken; use SHA-256 or stronger for security purposes.
 
-```regex
-\bmd5::|\bMd5\b|extern\s+crate\s+md5
-```
+Regex: `\bmd5::|\bMd5\b|extern\s+crate\s+md5`
 
 Trips:
 
@@ -1993,9 +1795,7 @@ Engine `rust_patterns` · category `insecure_random` · base action `WARNING` ·
 
 SHA-1 is cryptographically weak; use SHA-256 or stronger for security purposes.
 
-```regex
-\bsha1::|\bSha1\b|extern\s+crate\s+sha1
-```
+Regex: `\bsha1::|\bSha1\b|extern\s+crate\s+sha1`
 
 Trips:
 
@@ -2015,9 +1815,7 @@ Engine `rust_patterns` · category `low_level_module` · base action `WARNING` �
 
 LOW_LEVEL_BOUNDARY: raw pointer operation; requires unsafe and memory-safety review.
 
-```regex
-\bptr::(?:read|write)\b|\*\s*(?:const|mut)\s+\w
-```
+Regex: `\bptr::(?:read|write)\b|\*\s*(?:const|mut)\s+\w`
 
 Trips:
 
@@ -2037,9 +1835,7 @@ Engine `rust_patterns` · category `secret_exposure` · base action `BLOCK` · s
 
 SECRET_EXPOSURE_BOUNDARY: hardcoded credential-like material detected.
 
-```regex
-(?i)\b(?:let\s+(?:mut\s+)?\w*(password|passwd|secret|api_?key|auth_?token)\w*\s*[:=]|const\s+\w*(PASSWORD|SECRET|API_?KEY|TOKEN)\w*\s*[:=])\s*\"[^\"]{16,}\"
-```
+Regex: `(?i)\b(?:let\s+(?:mut\s+)?(?=\w*(password|passwd|secret|api_?key|auth_?token))\w++\s*[:=]|const\s+(?=\w*(PASSWORD|SECRET|API_?KEY|TOKEN))\w++\s*[:=])\s*\"[^\"]{16,}\"`
 
 Trips:
 
@@ -2059,9 +1855,7 @@ Engine `docker_scan` · category `privilege_escalation` · base action `WARNING`
 
 PRIVILEGE_ESCALATION_BOUNDARY violation: container runs as root user.
 
-```regex
-^USER\s+root
-```
+Regex: `^USER\s+root`
 
 Trips:
 
@@ -2081,9 +1875,7 @@ Engine `docker_scan` · category `supply_chain` · base action `WARNING` · sour
 
 SUPPLY_CHAIN_BOUNDARY violation: using :latest tag, pin to specific version.
 
-```regex
-FROM\s+\S+:latest
-```
+Regex: `FROM\s+\S+:latest`
 
 Trips:
 
@@ -2103,9 +1895,7 @@ Engine `docker_scan` · category `supply_chain` · base action `WARNING` · sour
 
 Malformed FROM reference: multiple tags in one image line. Use a single tag or a digest.
 
-```regex
-^FROM\s+(?:[^\s@/]+/)*[^\s@/:]+:[^\s@/:]+:
-```
+Regex: `^FROM\s+(?:[^\s@/]+/)*[^\s@/:]+:[^\s@/:]+:`
 
 Trips:
 
@@ -2126,9 +1916,7 @@ Engine `docker_scan` · category `supply_chain` · base action `BLOCK` · source
 
 SUPPLY_CHAIN_BOUNDARY violation: ADD from remote URL, use COPY + verified download.
 
-```regex
-ADD\s+https?://
-```
+Regex: `ADD\s+https?://`
 
 Trips:
 
@@ -2148,9 +1936,7 @@ Engine `docker_scan` · category `secret_exposure` · base action `BLOCK` · sou
 
 SECRET_EXPOSURE_BOUNDARY violation: secret hardcoded in Dockerfile ENV.
 
-```regex
-ENV\s+\S*(?:SECRET|PASSWORD|TOKEN|KEY)\s*=\s*\S+
-```
+Regex: `ENV\s+\S*(?:SECRET|PASSWORD|TOKEN|KEY)\s*=\s*\S+`
 
 Trips:
 
@@ -2170,9 +1956,7 @@ Engine `docker_scan` · category `network_binding` · base action `WARNING` · s
 
 NETWORK_BINDING_BOUNDARY violation: SSH port exposed in container.
 
-```regex
-EXPOSE\s+22\b
-```
+Regex: `EXPOSE\s+22\b`
 
 Trips:
 
@@ -2192,9 +1976,7 @@ Engine `ci_scan` · category `supply_chain` · base action `WARNING` · source: 
 
 SUPPLY_CHAIN_BOUNDARY violation: GitHub Action pinned to branch, not SHA.
 
-```regex
-uses:\s+\S+@(?:main|master|latest)\b
-```
+Regex: `uses:\s+\S+@(?:main|master|latest)\b`
 
 Trips:
 
@@ -2214,9 +1996,7 @@ Engine `ci_scan` · category `code_injection` · base action `BLOCK` · source: 
 
 CODE_INJECTION_BOUNDARY violation: potential script injection via github.event context.
 
-```regex
-\$\{\{\s*github\.event\.
-```
+Regex: `\$\{\{\s*github\.event\.`
 
 Trips:
 
@@ -2236,9 +2016,7 @@ Engine `ci_scan` · category `privilege_escalation` · base action `WARNING` · 
 
 PRIVILEGE_ESCALATION_BOUNDARY violation: pull_request_target gives write access to forks.
 
-```regex
-pull_request_target
-```
+Regex: `pull_request_target`
 
 Trips:
 
@@ -2258,9 +2036,7 @@ Engine `ci_scan` · category `privilege_escalation` · base action `WARNING` · 
 
 PRIVILEGE_ESCALATION_BOUNDARY violation: overly broad CI permissions.
 
-```regex
-permissions:\s*write-all
-```
+Regex: `permissions:\s*write-all`
 
 Trips:
 
@@ -2280,9 +2056,7 @@ Engine `ci_scan` · category `shell_execution` · base action `BLOCK` · source:
 
 SHELL_EXECUTION_BOUNDARY violation: curl pipe to shell in CI workflow.
 
-```regex
-curl\s+.*\|\s*(?:bash|sh)
-```
+Regex: `curl\s+.*\|\s*(?:bash|sh)`
 
 Trips:
 
@@ -2302,9 +2076,7 @@ Engine `svg_scan` · category `xss` · base action `WARNING` · source: `SVG_RUL
 
 SVG active content: a script, iframe, frame, embed or object element, an on* event handler, or a javascript: URL. Opened directly or embedded as a document, the SVG runs it with the access of the origin that serves it. Remove it, or confirm the file is meant to run script.
 
-```regex
-(?i)(<(?:[\w.-]+:)?(?:script|iframe|frame|embed|object)\b)|(?<!\S)(on[a-z]+)\s*=|["';=][\x00-\x20]*(javascript:)
-```
+Regex: `(?i)(<(?:[\w.-]+:)?(?:script|iframe|frame|embed|object)\b)|(?<!\S)(on[a-z]+)\s*=|["';=][\x00-\x20]*(javascript:)`
 
 Trips:
 
@@ -2318,6 +2090,238 @@ Passes:
 <svg xmlns="http://www.w3.org/2000/svg"><a href="https://example.com/"><path d="M4 12h16"/></a></svg>
 ```
 
+### ast-shell-command
+
+Engine `python_ast` · category `shell_execution` · base action `BLOCK` · source: `python_call_rules.FAMILIES`
+
+subprocess.getoutput, subprocess.getstatusoutput or asyncio.create_subprocess_shell runs its command through a shell.
+
+subprocess.getoutput, subprocess.getstatusoutput or asyncio.create_subprocess_shell runs its command through a shell. Calls are resolved through imports and aliases, so `from M import f` and `import M as m` are matched as `M.f`.
+
+Trips:
+
+```python
+import subprocess
+subprocess.getoutput(cmd)
+```
+
+Passes:
+
+```python
+import shlex
+args = shlex.split(cmd)
+```
+
+### ast-process-spawn
+
+Engine `python_ast` · category `external_process` · base action `WARNING` · source: `python_call_rules.FAMILIES`
+
+os.spawn*, os.posix_spawn, os.posix_spawnp, os.startfile, pty.spawn or asyncio.create_subprocess_exec starts another program.
+
+os.spawn*, os.posix_spawn, os.posix_spawnp, os.startfile, pty.spawn or asyncio.create_subprocess_exec starts another program. Calls are resolved through imports and aliases, so `from M import f` and `import M as m` are matched as `M.f`.
+
+Trips:
+
+```python
+from pty import spawn
+spawn(argv)
+```
+
+Passes:
+
+```python
+import pty
+master, follower = pty.openpty()
+```
+
+### ast-runpy
+
+Engine `python_ast` · category `dynamic_import` · base action `WARNING` · source: `python_call_rules.FAMILIES`
+
+runpy.run_path or runpy.run_module runs the code of another Python file or module.
+
+runpy.run_path or runpy.run_module runs the code of another Python file or module. Calls are resolved through imports and aliases, so `from M import f` and `import M as m` are matched as `M.f`.
+
+Trips:
+
+```python
+import runpy
+runpy.run_path(script)
+```
+
+Passes:
+
+```python
+import json
+data = json.loads(text)
+```
+
+### ast-dynamic-module-lookup
+
+Engine `python_ast` · category `dynamic_import` · base action `WARNING` · source: `python_call_rules.FAMILIES`
+
+A module looked up by a name computed at run time is called into; the scan cannot tell which module it is.
+
+A module looked up by a name computed at run time is called into; the scan cannot tell which module it is. Calls are resolved through imports and aliases, so `from M import f` and `import M as m` are matched as `M.f`.
+
+Trips:
+
+```python
+import sys
+sys.modules[name].main()
+```
+
+Passes:
+
+```python
+import sys
+sys.modules[__name__].main()
+```
+
+### python-tls-verify-false
+
+Engine `python_ast` · category `network_binding` · base action `BLOCK` · source: `PYTHON_SECURITY_PATTERNS`
+
+TLS certificate verification is disabled. Keep verification enabled or supply a trusted CA bundle.
+
+Trips:
+
+```python
+requests.get(url, verify=False)
+
+requests.Session().get(url, verify=False)
+
+httpx.Client(verify=False)
+```
+
+Passes:
+
+```python
+requests.get(url, verify=True)
+requests.Session().get(url, verify='/etc/ssl/custom-ca.pem')
+httpx.Client(verify=settings.verify_tls)
+```
+
+### python-tls-unverified-context
+
+Engine `python_ast` · category `network_binding` · base action `BLOCK` · source: `PYTHON_SECURITY_PATTERNS`
+
+An SSL context is created without certificate verification. Use ssl.create_default_context instead.
+
+Trips:
+
+```python
+ctx = ssl._create_unverified_context()
+```
+
+Passes:
+
+```python
+ctx = ssl.create_default_context()
+```
+
+### python-tls-cert-none
+
+Engine `python_ast` · category `network_binding` · base action `BLOCK` · source: `PYTHON_SECURITY_PATTERNS`
+
+SSLContext.verify_mode disables certificate verification. Require trusted certificates.
+
+Trips:
+
+```python
+ctx.verify_mode = ssl.CERT_NONE
+```
+
+Passes:
+
+```python
+ctx.verify_mode = ssl.CERT_REQUIRED
+```
+
+### python-tls-check-hostname-false
+
+Engine `python_ast` · category `network_binding` · base action `BLOCK` · source: `PYTHON_SECURITY_PATTERNS`
+
+SSLContext.check_hostname disables TLS hostname verification. Keep hostname checks enabled.
+
+Trips:
+
+```python
+ctx.check_hostname = False
+```
+
+Passes:
+
+```python
+ctx.check_hostname = True
+```
+
+### yaml-load
+
+Engine `python_ast` · category `unsafe_deserialization` · base action `WARNING` · source: `PYTHON_SECURITY_PATTERNS`
+
+yaml.load without an explicit Loader is unsafe — and raises TypeError on PyYAML >= 6.0.1. Use yaml.safe_load.
+
+Text fallback for non-Python files: engine `pattern_scan`, source `YAML_LOAD_TEXT_FALLBACK`, regex `yaml\.load\s*\((?!.*Loader)`.
+
+Trips:
+
+```python
+cfg = yaml.load(stream)
+```
+
+Passes:
+
+```python
+cfg = yaml.safe_load(stream)
+```
+
+### yaml-unsafe-loader
+
+Engine `python_ast` · category `unsafe_deserialization` · base action `WARNING` · source: `PYTHON_SECURITY_PATTERNS`
+
+PyYAML is configured to load with an unsafe or less restricted loader. Use SafeLoader or CSafeLoader.
+
+Trips:
+
+```python
+yaml.load(stream, Loader=yaml.Loader)
+
+yaml.load(stream, Loader=yaml.UnsafeLoader)
+
+yaml.load_all(stream, Loader=yaml.FullLoader)
+```
+
+Passes:
+
+```python
+yaml.load(stream, Loader=yaml.SafeLoader)
+yaml.load_all(stream, Loader=yaml.CSafeLoader)
+```
+
+### yaml-unsafe-load
+
+Engine `python_ast` · category `unsafe_deserialization` · base action `WARNING` · source: `PYTHON_SECURITY_PATTERNS`
+
+This PyYAML helper loads with an unsafe or less restricted loader. Use safe_load or safe_load_all.
+
+Trips:
+
+```python
+yaml.unsafe_load(stream)
+
+yaml.full_load(stream)
+
+yaml.full_load_all(stream)
+```
+
+Passes:
+
+```python
+yaml.safe_load(stream)
+yaml.safe_load_all(stream)
+```
+
 ### high-entropy-secret
 
 Engine `entropy_scan` · category `secret_exposure` · base action `BLOCK` · source: `ENTROPY_ASSIGNMENT_REGEX`
@@ -2326,9 +2330,7 @@ High-entropy credential-like value assigned to a sensitive variable name (>= 4.5
 
 Generic assignment of a long random-looking string to a credential-named variable; the value must clear 4.5 bits/char Shannon entropy to BLOCK.
 
-```regex
-(?i)(secret|token|api[_-]?key|password|credential|auth[_-]?key)\s*[:=]\s*[\"']([A-Za-z0-9+/=_\-]{20,})[\"']
-```
+Regex: `(?i)(secret|token|api[_-]?key|password|credential|auth[_-]?key)\s*[:=]\s*[\"']([A-Za-z0-9+/=_\-]{20,})[\"']`
 
 Trips:
 
@@ -2340,6 +2342,48 @@ Passes:
 
 ```python
 api_key = os.environ["PROD_API_KEY"]
+```
+
+### file-too-large
+
+Engine `guard` · category `scanner_guard` · base action `BLOCK` · source: `file_scan_limits.scan_file_guard`
+
+File exceeds the deterministic scan size limit.
+
+The scanner did not inspect the file. Shorten it or split it where supported. Suppression cannot restore scan coverage.
+
+Trips:
+
+```text
+A Python file with MAX_FILE_SIZE + 1 characters or a Markdown file with MAX_TEXT_FILE_SIZE + 1 characters.
+```
+
+Passes:
+
+```text
+A Markdown file with MAX_TEXT_FILE_SIZE characters and no over-limit lines.
+```
+
+### python-source-encoding
+
+Engine `guard` · category `scanner_guard` · base action `BLOCK` · source: `python_source_encoding.source_encoding_guard`
+
+Python file declares a source encoding other than UTF-8, ASCII or Latin-1.
+
+Python decodes a .py or .pyw file, or a script whose #! line runs Python, by its coding declaration, and the scan reads it as UTF-8. Under utf-7 or unicode_escape a line the scan reads as a comment runs as code, so the scanner reads no part of the file. Save it as UTF-8 and remove the declaration. Suppression cannot restore scan coverage.
+
+Trips:
+
+```python
+# -*- coding: utf-7 -*-
+VERSION = 1 #+AAo-import os
+```
+
+Passes:
+
+```python
+# -*- coding: utf-8 -*-
+VERSION = 1
 ```
 
 ### qwed-sdk-mock-no-direct
