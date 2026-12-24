@@ -143,7 +143,7 @@ The guard searches the payload for known patterns. A payload that passes had no 
 - **Data in the destination URL.** The guard checks where the URL goes and scans only the payload.
 - **Encoded data**, such as base64.
 - **An SSN with spaces, or as nine digits together.**
-- **Some data with other characters right next to it:** a card number or an SSN next to another digit, an IBAN right after a capital letter or a digit, and an AWS access key right before a capital letter or a digit.
+- **Some data with other characters right next to it:** a card number or an SSN next to another digit, an IBAN right after a capital letter or a digit, an AWS access key right before a capital letter or a digit, and a JWT right after a letter or a digit when its second part does not start with `eyJ`.
 
 It also refuses some text that holds no such data. Four-digit numbers with only spaces between them are refused when four in a row read as a valid card number. Put commas between the numbers to avoid it.
 
@@ -282,7 +282,7 @@ if not result["verified"]:
 
 ### Detected sensitive patterns
 
-- Social Security Numbers written with hyphens or spaces, and nine digits together when no letter, digit or `_` is next to them
+- Social Security Numbers written with hyphens or spaces, when no other digit is next to them, and nine digits together when no letter, digit or `_` is next to them
 - `CONFIDENTIAL` markers
 
 ---
