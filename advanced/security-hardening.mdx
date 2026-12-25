@@ -1,13 +1,13 @@
 ---
 title: "QWED security hardening: prompt injection defense"
 sidebarTitle: "Security hardening"
-description: "Harden QWED for production with prompt injection defense, secret management, network security, authentication, and OWASP LLM Top 10 compliance."
+description: "Harden QWED for production with prompt injection defense, secret management, network security, authentication, and the OWASP LLM Top 10 risks."
 ---
 
-This guide provides instructions for hardening your QWED deployment for production environments. It covers prompt injection defense, secret management, network security, authentication, and compliance with OWASP LLM Top 10.
+This guide provides instructions for hardening your QWED deployment for production environments. It covers prompt injection defense, secret management, network security, authentication, and the risks in the OWASP LLM Top 10 that your deployment has to cover.
 
 <Note>
-Security fixes are released for the latest version only, currently **QWED 17.0.x**. Earlier versions get no security fixes. If you are running an earlier version, upgrade before applying the guidance below.
+Security fixes are released for the latest version only, currently **QWED 18.0.x**. Earlier versions get no further security fixes. If you are running an earlier version, upgrade before applying the guidance below.
 </Note>
 
 ## 1. Secret management
@@ -189,7 +189,7 @@ Reading the allowlist is done per request, so granting or rotating operators tak
 
 <Info>New in v4.0.0</Info>
 
-QWED v4.0.0 introduces a multi-layer `EnhancedSecurityGateway` (OWASP LLM01:2025 compliant) that screens all inputs through seven defense layers:
+QWED v4.0.0 introduces a multi-layer `EnhancedSecurityGateway` that screens questions for prompt injection, the first risk in the [OWASP LLM Top 10](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/). It is a screen, not proof that a text is safe: it catches the patterns below and misses what they don't cover. It has seven layers:
 
 | Layer | Defense | Description |
 |-------|---------|-------------|
@@ -347,19 +347,27 @@ The `qwed init` wizard and YAML provider config system write `.env` files with s
 
 ---
 
-## 5. OWASP LLM Top 10 compliance
+## 5. OWASP LLM Top 10 risks
 
-QWED implements technical defenses for the [OWASP LLM Top 10](https://owasp.org/www-project-top-10-for-large-language-model-applications/). However, security is a shared responsibility.
+The [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/) lists the main risks of building with large language models. QWED helps with some of them and doesn't cover the whole list. The numbers below are from the 2026 edition, which changed the order and the scope of the 2025 risks, so don't match old numbers to new ones.
 
 ### Your responsibilities (user/deployment)
 
-While QWED handles internal verification, you must implement the following "Human in the loop" and deployment safeguards:
+QWED checks what you send it. You must add the following safeguards yourself:
 
-#### LLM01: Prompt injection and LLM02: Insecure output handling
+#### Prompt injection and improper output handling
+
+In the OWASP list: LLM01:2026 and LLM10:2026.
+
 - **Human in the loop**: For critical actions (e.g., financial transactions, code deployment), do not rely solely on QWED's verification. Implement a manual approval step.
 - **Output monitoring**: Log and randomly audit verified outputs to ensure the verification engine itself hasn't been bypassed.
 
-#### LLM05: Supply-chain vulnerabilities
+<a id="llm05-supply-chain-vulnerabilities"></a>
+
+#### Supply chain
+
+In the OWASP list: LLM04:2026.
+
 - **Startup environment integrity**: QWED checks every Python `.pth` startup hook file in `site-packages` when the server starts. If a file is not on the allowlist, or an allowed file contains a suspicious pattern such as `exec(` or `__import__(`, the server refuses to start. Extend the allowlist for custom deployments with the `QWED_ALLOWED_STARTUP_PTH_FILES` environment variable, a comma-separated list. Each entry is one of two forms:
 
   - **A file name** (`my_hook.pth`): QWED allows the file but still scans it for suspicious patterns.
@@ -396,7 +404,10 @@ While QWED handles internal verification, you must implement the following "Huma
 - **Network Isolation**: Run the QWED backend in a VPC without direct outbound internet access, except to specific LLM provider APIs (allowlist).
 - **Dependency Scanning**: Regularly scan your deployment container for vulnerabilities in system packages.
 
-#### LLM06: Sensitive information disclosure
+#### Sensitive information disclosure
+
+In the OWASP list: LLM02:2026.
+
 - **Data minimization:** Do not send PII (Personally Identifiable Information) to QWED unless required. Mask or redact sensitive data *before* it reaches the API.
 
 For related deployment controls, see [Architecture overview](/architecture), [SDK guards](/sdks/guards), and [Troubleshooting guide](/troubleshooting).

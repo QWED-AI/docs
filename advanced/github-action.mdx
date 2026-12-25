@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify Calculation
-        uses: QWED-AI/qwed-verification@v17.0.2
+        uses: QWED-AI/qwed-verification@v18.0.1
         with:
           api_key: ${{ secrets.QWED_API_KEY }}
           action: verify
@@ -92,7 +92,7 @@ You can now specify which LLM provider and model the action uses. When you pass 
 
 ```yaml
 - name: Verify with Claude
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.ANTHROPIC_API_KEY }}
     provider: anthropic
@@ -108,7 +108,7 @@ Set `mask_pii: "true"` to automatically redact personally identifiable informati
 
 ```yaml
 - name: Verify with PII masking
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     mask_pii: "true"
@@ -138,14 +138,14 @@ A scan is complete when all of the following hold:
 A complete scan is `VERIFIED`, whatever it found:
 
 - With no findings, the result is `VERIFIED · ADMIT`.
-- With findings, the result is `VERIFIED · DENY`, with a `proof_ref` over what was found and where. From v7.1.0 to v18.0.0, findings gave `UNVERIFIABLE · DENY` with an empty `proof_ref`.
+- With findings, the result is `VERIFIED · DENY`, with a `proof_ref` over what was found and where. From v7.1.0 to v18.0.1, findings gave `UNVERIFIABLE · DENY` with an empty `proof_ref`.
 
 A scan that isn't complete is `UNVERIFIABLE · DENY` with an empty `proof_ref`, even when it reported findings. `verify-process` is not a scan and stays `UNVERIFIABLE · DENY`.
 
 A `VERIFIED` scan shows only that a rule of the scan matched, or that none did, in the files it read. It doesn't show that the code is safe or can be exploited, or that a matched string is a live secret.
 
 <Warning>
-**Gate on `admission`, never on `verdict`.** In releases after v18.0.0, a complete scan with findings is `VERIFIED · DENY`. A workflow that treats `verdict == 'VERIFIED'` as a pass now passes such a scan when `fail_on_findings` is `"false"`. A workflow that looks for `UNVERIFIABLE` misses it. Use `steps.<id>.outputs.admission == 'ADMIT'` or `steps.<id>.outputs.verified == 'true'`, and always compare explicitly. Every output is text, so `DENY` and `false` count as true in a bare `if:`.
+**Gate on `admission`, never on `verdict`.** From v19.0.0, a complete scan with findings is `VERIFIED · DENY`. A workflow that treats `verdict == 'VERIFIED'` as a pass now passes such a scan when `fail_on_findings` is `"false"`. A workflow that looks for `UNVERIFIABLE` misses it. Use `steps.<id>.outputs.admission == 'ADMIT'` or `steps.<id>.outputs.verified == 'true'`, and always compare explicitly. Every output is text, so `DENY` and `false` count as true in a bare `if:`.
 </Warning>
 
 For a scan that isn't admitted, the step fails unless `fail_on_findings` is `"false"`. The following count as errors that make the scan incomplete:
@@ -171,7 +171,7 @@ In releases after v11.0.0, `scan-secrets` also reports a password in a URL of an
 ```yaml
 - name: Scan source code
   id: scan
-  uses: QWED-AI/qwed-verification@v17.0.2  # files_scanned needs v8.0.0 or later
+  uses: QWED-AI/qwed-verification@v18.0.1  # files_scanned needs v8.0.0 or later
   with:
     action: scan-code
     paths: "src/**/*.py,scripts/**/*.py"
@@ -223,7 +223,7 @@ An action that reaches a result sets `verdict`, `admission` and `proof_ref`, eve
 ```yaml
 - name: Verify math
   id: qwed
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     action: verify
     engine: math
@@ -239,11 +239,11 @@ An action that reaches a result sets `verdict`, `admission` and `proof_ref`, eve
 
 The Action has no issuer key, so its `verification_context` output is an unsigned v1.0 document with no `attestation`, even when its `admission` is `ADMIT`. A consumer that follows the [QWED Security integration contract](https://github.com/QWED-AI/qwed-verification/blob/main/docs/integration/qwed-security.md) treats it as `DENY`, and [`qwed context resolve`](/advanced/cli#qwed-context-resolve) refuses it with `attestation_required`. Use the `admission` output to gate later steps in the same workflow. Don't pass the document on to another system as an admitted result.
 
-In releases after v18.0.0, the document's `verifier_version` is the QWED package release, and `proof_ref` commits to it. From v7.1.0 to v18.0.0 it was always `"3.1.0"`. So a clean scan's `proof_ref` changes from one release to the next: compare each `proof_ref` with the document it came from, not with a value from another release. The SARIF report's tool version is also the package release, where v3.0 to v18.0.0 always wrote `"3.0.0"`.
+From v19.0.0, the document's `verifier_version` is the QWED package release, and `proof_ref` commits to it. From v7.1.0 to v18.0.1 it was always `"3.1.0"`. So a clean scan's `proof_ref` changes from one release to the next: compare each `proof_ref` with the document it came from, not with a value from another release. The SARIF report's tool version is also the package release, where v3.0 to v18.0.1 always wrote `"3.0.0"`.
 
 #### What a scan's document holds
 
-In releases after v18.0.0, the evidence of a complete scan holds `is_valid` (`true` only with no findings), `findings_count` and `files_scanned`. With findings, it also holds `findings`, which lists each finding's `file`, `type` and, where the scan has one, `line`. `scan-secrets` never gives a line. The list is sorted and holds the first 100 findings, and `findings_sha256` covers all of them. The document never holds the matched text or a finding's message, so a secret or a shell command doesn't reach it.
+From v19.0.0, the evidence of a complete scan holds `is_valid` (`true` only with no findings), `findings_count` and `files_scanned`. With findings, it also holds `findings`, which lists each finding's `file`, `type` and, where the scan has one, `line`. `scan-secrets` never gives a line. The list is sorted and holds the first 100 findings, and `findings_sha256` covers all of them. The document never holds the matched text or a finding's message, so a secret or a shell command doesn't reach it.
 
 The formal statement gives the scan type (`code`, `secrets` or `shell`) and counts, never file names:
 
@@ -254,7 +254,7 @@ The formal statement gives the scan type (`code`, `secrets` or `shell`) and coun
 | Errors | `QWED <type> scan was not completed: <N> error(s)` |
 | Nothing scanned | `QWED <type> scan was not completed: nothing was scanned` |
 
-The statement changed in releases after v18.0.0, so a clean scan's `proof_ref` differs from the one an earlier release gave. For `verify`, the statement reads `QWED <engine> verification` followed by `verified a result and admitted it`, `verified a result and did not admit it`, `could not verify the claim` or `was blocked`. From v7.1.0 to v18.0.0, it said "passed with no findings" for every `VERIFIED` result, including a claim proven false.
+The statement changed in v19.0.0, so a clean scan's `proof_ref` differs from the one an earlier release gave. For `verify`, the statement reads `QWED <engine> verification` followed by `verified a result and admitted it`, `verified a result and did not admit it`, `could not verify the claim` or `was blocked`. From v7.1.0 to v18.0.1, it said "passed with no findings" for every `VERIFIED` result, including a claim proven false.
 
 ### How verify mode decides
 
@@ -284,7 +284,7 @@ The mode also sets the `irac_score` output, the share of IRAC steps found, the `
 
 ```yaml
 - name: Check reasoning structure
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     action: verify-process
     llm_output: "The issue is whether the contract was breached. The rule is Article 2 of the UCC. Applying this rule, the seller delivered late. Therefore, the contract was breached."
@@ -322,7 +322,7 @@ The QWED Security column comes from its [Marketplace listing](https://github.com
 
 ```yaml
 - name: Check Math
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -336,7 +336,7 @@ The QWED Security column comes from its [Marketplace listing](https://github.com
 
 ```yaml
 - name: Check Logic
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -350,7 +350,7 @@ The server does not admit a logic verdict: it covers the constraints an LLM tran
 
 ```yaml
 - name: Security Check
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: verify
@@ -362,7 +362,7 @@ The server does not admit a logic verdict: it covers the constraints an LLM tran
 
 ```yaml
 - name: Scan Code
-  uses: QWED-AI/qwed-verification@v17.0.2
+  uses: QWED-AI/qwed-verification@v18.0.1
   with:
     api_key: ${{ secrets.QWED_API_KEY }}
     action: scan-code
