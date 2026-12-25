@@ -704,12 +704,13 @@ Validates SQL syntax using `sqlglot` and enforces read-only mutation policies. `
 - More than one statement, such as `SELECT 1; DROP TABLE users` (`MULTIPLE_STATEMENTS`)
 - Administrative statements anywhere in the query, such as `COPY`, `ATTACH`, `PRAGMA`, and `GRANT` (`ADMIN_COMMAND_BLOCKED`)
 - Destructive statements, `SELECT ... INTO`, and any non-read-only statement when mutation is not explicitly allowed (`DATA_MUTATION_BLOCKED`)
+- From v19.0.0, a statement other than a query as the body of a CTE or subquery, or a side of a `UNION`, `INTERSECT` or `EXCEPT`, such as `WITH c AS (COMMIT) SELECT 1` (`ADMIN_COMMAND_BLOCKED`, with the message `Only a query may stand in a CTE or subquery, not: Commit.`). `SQLGuard` allows the same exceptions as `SQLVerifier`: see [Statements are classified across the whole query tree](/engines/sql#statements-are-classified-across-the-whole-query-tree). A `DELETE` or other data change in a CTE keeps `DATA_MUTATION_BLOCKED` when mutation is not allowed
 - Calls to dangerous file, extension, network, and command functions, such as `load_extension()`, `pg_read_file()`, and `xp_cmdshell()` (`DANGEROUS_FUNCTION_BLOCKED`)
 - Invalid SQL syntax
 - From v15.0.1, a query longer than `max_query_chars` characters, which `SQLGuard` does not read (`QUERY_TOO_LARGE`)
 - From v17.0.1, a `dialect` that is not a dialect name `sqlglot` knows, such as `""` or `"mysql, normalization_strategy = lowercase"` (`UNSUPPORTED_DIALECT`). `SQLGuard` checks the dialect after the size bound and before it reads the query. It reads a known name in any ASCII case, with ASCII whitespace around it, and reads `postgresql` as `postgres`. See [The verdict holds for one dialect](/engines/sql#the-verdict-holds-for-one-dialect).
 
-`SQLGuard` expands MySQL and MariaDB executable comments (`/*! ... */`) before it checks the query. With `allow_mutation=False` (the default), a pass means one read-only statement with no blocked function. It is a pre-filter, and the server's `SQLVerifier` decides admission. [`QWEDClient.verify_sql`](/sdks/python#verify_sql-query-schema_ddl-dialect) always calls the server.
+`SQLGuard` expands MySQL and MariaDB executable comments (`/*! ... */`) before it checks the query. With `allow_mutation=False` (the default), a pass means one read-only statement with no blocked function. From v19.0.0, a pass with `allow_mutation=True` says which kind of statement passed: the message starts with `One data change` for a write and `One read-only statement` for a query. The decision is the same as before. It is a pre-filter, and the server's `SQLVerifier` decides admission. [`QWEDClient.verify_sql`](/sdks/python#verify_sql-query-schema_ddl-dialect) always calls the server.
 
 <ParamField path="allow_mutation" type="bool" default="false">
   When `false` (default), only `SELECT` and other read-only queries are permitted. Set to `true` only in trusted contexts.

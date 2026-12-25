@@ -42,6 +42,10 @@ Proving that a query is malicious is a successful proof, so a malicious query is
 
 `agent_message` never leaks detection rules, rule IDs, or raw parser output. Rule-level detail lives in `developer_fields`.
 
+<Warning>
+In releases after v19.0.0, a set operation (`UNION`, `INTERSECT` or `EXCEPT`) followed by two or more of `ORDER BY`, `LIMIT` and `OFFSET` has the same `proof_ref` in every process, also inside a CTE or a subquery. Before, its `proof_ref` could differ from one process to the next, so `/verification-context/from-diagnostic` could report a genuine verdict as `not_reproduced` after a restart or on another worker. A `proof_ref` you stored for such a query may not match the one it gets now. No verdict changes. Modifiers after a last operand in brackets, such as `SELECT 1 UNION (SELECT 2) OFFSET 2 LIMIT 5`, are read as written and their `proof_ref` doesn't change.
+</Warning>
+
 ### Admission is a separate decision
 
 Do not gate execution on `status` alone. `POST /verify/sql` returns an explicit `admission` field (`ADMIT` or `BLOCKED`) alongside the verdict. A malicious query is `VERIFIED` at the truth layer but `BLOCKED` at the admission layer. Gate on `admission` (or `developer_fields.is_valid`), never on `status == "VERIFIED"`.
@@ -63,6 +67,8 @@ print(result.proof_ref)                         # "sha256:..."
 When you pass `schema_ddl`, every table the query reads or writes must be declared in that DDL. A reference to an undeclared table is an admission failure: the result is `BLOCKED` with `is_valid: false` and `constraint_id: "sql_verifier.schema_violation"`. Names the query defines itself, such as CTEs, are not treated as tables. Without `schema_ddl`, the engine does not check table names.
 
 With `schema_ddl`, the engine also expands `SELECT *` (qualified or not, such as `SELECT u.*`) against the declared columns. If the star covers a sensitive column, the query is not valid (`is_valid: false`) with a `CRITICAL` `sensitive_column_access` issue. Select the non-sensitive columns you need instead of `*`. Without `schema_ddl`, the engine can't tell which columns a star covers.
+
+From v19.0.0, a plain `COUNT(*)` is not a star selection: it counts rows and reads no column, so `SELECT count(*) FROM users` is admitted over a table with a sensitive column. Every other star inside `COUNT` still covers the columns, so `count(users.*)`, `count(DISTINCT u.*)`, `COUNT(* EXCLUDE (id))`, `COUNT(*, id)` and a `COUNT(*)` called through a schema name (`x.count(*)`) are still refused, and so is `count(password)`. From v7.3.0 to v18.0.1, the engine also refused a plain `COUNT(*)` over such a table.
 
 ```python
 import httpx
@@ -328,6 +334,20 @@ print(result.developer_fields["is_valid"])   # False
 ```
 
 Administrative and side-effecting statement families are reported as `admin_command` wherever they appear (see the table below). Beyond that, only read-only query types are admitted at the top level: `SELECT`, `UNION`, `INTERSECT`, `EXCEPT`, and their `WITH` and parenthesized forms. Any other top-level statement is reported as `non_read_only_statement` with `is_valid: false`, so the engine fails closed on statement types it doesn't recognize.
+
+From v19.0.0, the same rule applies inside the query. Each of these must be a query (`SELECT`, a set operation, or their `WITH` and parenthesized forms) or `VALUES`:
+
+- The body of each CTE.
+- Each side of a `UNION`, `INTERSECT` or `EXCEPT`.
+- The body of each subquery. In a `FROM`, a parenthesized table or join is allowed too.
+
+Any other statement in one of these places is reported as a `CRITICAL` `admin_command` issue that names it, such as `'Commit' stands where only a query may; it is blocked.` The query is not valid (`is_valid: false`), and the result is `VERIFIED` with `constraint_id: "sql_verifier.malicious"` and `admission: "BLOCKED"`. Examples are `WITH c AS (COMMIT) SELECT 1`, and the same with `ROLLBACK`, `INSTALL httpfs`, `KILL 1`, `SHOW TABLES`, `EXPLAIN SELECT 1`, `REFRESH TABLE users` or `CHECKPOINT` as the body. A statement the engine already reports as `destructive_command` or `admin_command`, such as a `DELETE` in a CTE, keeps that issue only. Statements that are never part of a query, such as `COMMIT` or `DESCRIBE`, are also refused where a value belongs, such as `SELECT (DESCRIBE users)` or `SELECT ARRAY(COMMIT)` in BigQuery.
+
+These stay allowed:
+
+- **DuckDB.** `PIVOT`, `SUMMARIZE` and `DESCRIBE` as the body of a CTE or subquery, or a side of a set operation, such as `SELECT * FROM (SUMMARIZE SELECT id FROM users)`. In other dialects, `DESCRIBE`, `EXPLAIN` and `PIVOT ... ON` as a subquery are refused, and so is Trino's `WITH FUNCTION`.
+- **ClickHouse.** A `WITH` that names a value, written value first, such as `WITH 1 AS x SELECT x` or `WITH (1, 2) AS x SELECT x`. `WITH c AS (1)` is not that form and is refused.
+- **Writable CTEs.** When you run `SQLVerifier(allow_destructive=True)` yourself, a data change may be the body of a CTE, such as `WITH d AS (DELETE FROM users WHERE id = 1 RETURNING id) SELECT id FROM d`. It may not be a subquery or a side of a set operation.
 
 ### Administrative commands
 
