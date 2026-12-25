@@ -142,6 +142,8 @@ print(result.value)  # FALSE (contradiction!)
 print(result.evidence)  # {"method": "z3_sat", ...}
 ```
 
+SymPy and Z3 stop after `engine_timeout` seconds. A check that does not finish returns `value="UNKNOWN"`. See [Engine time limit](#engine-time-limit).
+
 ### 3. Code security (CodeVerifier)
 
 <Info>Changed in v8.0.0 ([GHSA-v8qq-v427-qrqc](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-v8qq-v427-qrqc))</Info>
@@ -349,6 +351,40 @@ client = QWEDLocal(
 )
 ```
 
+### Engine time limit
+
+In releases after v18.0.1, `engine_timeout` sets how many seconds SymPy or Z3 may work on the model's expression or formula. The default is `10`. `QWEDLocal` takes a number above `0` and at most `3600`, and raises `ValueError` for any other value, including `True` or `False`.
+
+```python
+client = QWEDLocal(
+    provider="openai",
+    model="gpt-4o-mini",
+    api_key="...",
+    engine_timeout=5,  # seconds for SymPy or Z3 (default: 10)
+)
+```
+
+- **`verify_math`** runs SymPy in a maths worker process: the evaluation of the model's expression and its comparison with the model's answer. `QWEDLocal` stops the worker at the limit.
+- **`verify_logic`** gives Z3 the limit as its solver timeout.
+
+`engine_timeout` is not a deadline for the whole call. The model calls come on top, and so do reading the formula before Z3 gets it, starting a maths worker, and waiting for a busy one. The wait for a free worker can take up to `engine_timeout` seconds again.
+
+A check that does not finish decides nothing, and `QWEDLocal` does not cache it:
+
+- `value` is `"UNKNOWN"` and `evidence["consistent"]` is `None`, neither consistent nor inconsistent.
+- For `verify_math`, `evidence["reason"]` says why: `math.timeout` (SymPy passed the limit), `math.out_of_memory`, `math.capacity` (every worker stayed busy, or the wait list was full) or `math.worker_error` (the worker failed or could not start).
+- For `verify_logic`, `evidence["z3_satisfiable"]` is `None`.
+
+When `verify_math` refuses an expression or SymPy raises an error, `error` gives QWED's own reason or the name of the exception, not the exception's text. A syntax error still includes Python's message.
+
+**Maths workers:** the first `verify_math` call in a program starts a worker, which the qwed-verification changelog says takes a second or two. The program keeps up to `QWED_MATH_WORKERS` workers (default `2`) until it ends. `QWED_MATH_MAX_WAITING` and, on Linux, `QWED_MATH_WORKER_MEMORY_MB` also apply. See [Maths limits](/advanced/deployment#maths-limits). A program that runs both the QWED server and `QWEDLocal` shares one pool between them.
+
+- A worker starts without your main script, so a script with no `if __name__ == "__main__":` guard does not run again.
+- A forked process starts its own workers.
+- When you interrupt a call (Ctrl+C, or a notebook's stop button), `QWEDLocal` stops its job.
+- A daemonic `multiprocessing` process cannot start a worker, so `verify_math` returns `UNKNOWN` there.
+- A program frozen with PyInstaller must call `multiprocessing.freeze_support()` first. Otherwise `verify_math` returns `UNKNOWN`.
+
 ### Environment variables
 
 ```bash
@@ -391,6 +427,8 @@ for question in questions:
     result = client.verify_math(question)
     if "consistent" not in result.evidence:
         print(f"{question} No result: {result.error}")
+    elif result.evidence["consistent"] is None:
+        print(f"{question} Not decided: {result.error}")
     elif not result.evidence["consistent"]:
         print(f"{question} The model contradicts its own expression")
     else:
