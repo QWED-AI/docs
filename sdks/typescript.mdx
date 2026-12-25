@@ -45,6 +45,42 @@ const client = new QWEDClient({
 });
 ```
 
+### Server address
+
+`QWEDClient` sends your API key with every request to `baseUrl`, which defaults to `http://localhost:8000`. From v19.0.0, a client accepts only an `https://` URL with a host, or an `http://` URL to this machine: `localhost`, `[::1]` or an address in `127.0.0.0/8`. Any other `baseUrl`, such as `http://qwed.example.com`, makes `new QWEDClient(...)` throw `InsecureTransportError` before the client sends any request.
+
+The client reads `baseUrl` as `fetch` reads it, so it checks the host that `fetch` connects to, and it sends each request to the URL it checked. It trims spaces around `baseUrl`. It checks each request's URL again, so a `baseUrl` changed after you create the client sends nothing. The error message names only the URL's scheme, host and port, never its user name, password, path or query.
+
+Write `baseUrl` in full, with `//` and a host. A browser reads `/qwed` against the page it is on, and `https:qwed.example.com` too when that page is https, so the client always refuses both forms. For a path on the page's own server, pass `new URL('/qwed', location.href).href`. The client also refuses `[::ffff:127.0.0.1]` and `localhost.` with a trailing dot.
+
+Where the network between the client and the server is trusted, such as a private network or a container network, pass `allowInsecureHttp: true` to use plain http to another host:
+
+```typescript
+import { InsecureTransportError, QWEDClient } from '@qwed-ai/sdk';
+
+try {
+  const client = new QWEDClient({
+    apiKey: 'qwed_live_8f3k2',
+    baseUrl: 'http://qwed:8000',
+    allowInsecureHttp: true,
+  });
+} catch (error) {
+  if (error instanceof InsecureTransportError) {
+    console.error(`Refused QWED server address: ${error.message}`);
+  }
+  throw error;
+}
+```
+
+- `allowInsecureHttp` takes `true` or `false` only. Any other value, such as the string `'false'`, throws `TypeError`.
+- The option opens `http://` only. A URL of another scheme, or one with no host, always throws `InsecureTransportError`.
+- `InsecureTransportError` is a `QWEDError` with the code `QWED-TRANSPORT-001`, exported from `@qwed-ai/sdk`.
+- A client created with `allowInsecureHttp: true` still never fetches the server's attestation keys over plain http from another machine. To verify attestations, pass the keys as `jwks`. Without them, `getJwks()` and `verifyAttestation()` reject. See [Pinned keys](/advanced/attestations#pinned-keys).
+
+The client doesn't follow redirects, because a redirect could take the API key and a request body to another server. When the server answers an API request with `301`, `302`, `303`, `307` or `308`, or a browser reports an opaque redirect, the client throws a `QWEDError` with the code `QWED-TRANSPORT-002` and sends nothing on. Any other `3xx` status is an HTTP error, `HTTP-<status>`. A redirect on the attestation key fetch is a key fetch failure, `QWED-ATTEST-001`.
+
+To check an address yourself, call `transportIsProtected(baseUrl, allowPlainHttp)`. It returns `true` for an address the client accepts, and takes a string or a `URL` made with the SDK's own `URL`. It refuses any other value, such as a `URL` made in another realm: pass its `href`.
+
 ## Reading a result
 
 Every `verify*` method except `verifyAgent` returns a `VerificationResponse` that models the server's [DiagnosticResult](/advanced/diagnostics) envelope.
@@ -518,5 +554,7 @@ try {
   }
 }
 ```
+
+`new QWEDClient(...)` itself throws `InsecureTransportError` (code `QWED-TRANSPORT-001`) for a `baseUrl` that would send the API key in clear text to another machine. An API request answered with a redirect throws a `QWEDError` with the code `QWED-TRANSPORT-002`. See [Server address](#server-address).
 
 See [Errors](/api/errors#typescript) for every code.

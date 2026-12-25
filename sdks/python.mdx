@@ -91,6 +91,10 @@ except InsecureTransportError as error:
 - A client created with `allow_insecure_http=True` still never fetches the server's attestation keys over plain http from another machine. To verify attestations, pin the keys with `jwks=`. See [Pinned keys](/advanced/attestations#pinned-keys).
 - The LangChain, LlamaIndex and CrewAI integrations take no `allow_insecure_http`. A `base_url` you give them must be an `https://` URL or one on this machine.
 
+From v19.0.0, `QWEDClient`, `QWEDAsyncClient` and the integrations built on them send plain http to this machine (`localhost` or a loopback address) straight there. They ignore any proxy that `HTTP_PROXY`, `ALL_PROXY` or the Windows or macOS system proxy settings name for it. Before this change, httpx sent those requests to the proxy in clear text, API key and query included, and the proxy could answer them and serve its own attestation keys. Requests over `https://` still use the proxy. So does plain http to another machine with `allow_insecure_http=True`.
+
+From v19.0.0, `client.base_url` is read-only, because the address check, the proxy choice and the cached attestation keys all belong to the URL the client was created with. Assigning to it raises `AttributeError`. To reach another server, create another client.
+
 ## Methods
 
 ### verify(query)
