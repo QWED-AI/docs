@@ -100,6 +100,8 @@ client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.co
 
 `QWEDAsyncClient` takes the same `issuer` argument. The TypeScript, Go and Rust SDKs already take an issuer when they verify.
 
+The Python SDK expects exactly one issuer and compares it with the token's `iss` itself, character for character, whatever PyJWT version is installed. A token that names another issuer raises `AttestationError` ("attestation claims do not verify (issuer differs)"). `issuer=None`, on a call or a client, means `did:qwed:node:local`. A list of issuers, an empty string, or any other value that isn't text raises `AttestationError` ("the issuer to expect must be one issuer, as text"). To accept tokens from two issuers, verify each with that issuer and its own keys. For documents another product signs, see [Documents from another issuer](/specs/verification-context#documents-from-another-issuer).
+
 ### Audience
 
 From v15.0.0, a verdict's token signs `qwed.audience`: `org:` followed by the number of the organisation whose request the server answered, such as `org:42`. The server signs it on every verification route, the agent route and every batch item. To read your own audience, look at `qwed.audience` in the claims of a token the server issued to you.

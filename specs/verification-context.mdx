@@ -145,6 +145,57 @@ The attestation's `typ` and `qwed.version` name its format, and a format names e
 The attestation authenticates the document relative to the issuer's key. It does not validate the formal statement or change the verdict or the admission: a signed `DENY` document is still `DENY`. A server needs a configured signing key (`QWED_SIGNING_KEY` or `QWED_SIGNING_KEY_FILE`) for its documents to verify after a restart or on another replica.
 </Note>
 
+### Documents from another issuer
+
+Spec v1.1 names "the issuer", not a QWED server, so any product can sign its own Verification Context documents. To accept documents from such an issuer, obtain two things from it beforehand over a channel you trust, and pin both:
+
+- Its JWKS, the public keys it signs with.
+- Its `iss`, which the attestation must match character for character.
+
+A document never chooses either. Never take the keys, an address to fetch them from, or the issuer to expect from the document or its token (`jwk`, `jku`, `iss`). Refuse the document when you have pinned nothing for the issuer you expect.
+
+Keep each issuer's keys apart. Verify a document with one issuer's JWKS and that same issuer's `iss`, as a pair. When one JWKS holds two issuers' keys, either issuer can sign a document in the other's name. A consumer of two issuers, such as a QWED server at runtime and a QWED-based product on pull requests, makes the same call with a different pair.
+
+These check a document from an issuer you pinned:
+
+- Python: `verify_document_attestation(document, jwks, issuer="did:web:issuer.example")` from `qwed_sdk`. It checks the attestation only.
+- CLI: `qwed context validate --jwks-file issuer-jwks.json --issuer did:web:issuer.example document.json`, and the same options on `qwed context resolve`. See [`qwed context`](/advanced/cli).
+
+These don't:
+
+- A QWED server's `POST /verification-context/validate` and `/resolve` check the attestation with that server's own key, so they answer `attestation_invalid` for another issuer's document. `QWEDClient.validate_verification_context()` and `resolve_verification_context()` ask the server, so they answer the same.
+- `QWEDClient.verify_document_attestation()` checks with the client's keys: the server's, or the `jwks` you created the client with. Its `issuer` argument changes the `iss` it expects, not the keys, so it refuses another issuer's document.
+
+A verified attestation says who issued the document. It does not admit it. Check in this order, and refuse at the first failure:
+
+```python
+import json
+
+from qwed_new.core.json_text import unique_keys
+from qwed_sdk import AttestationError, is_valid_document, resolve_document_proof_ref, verify_document_attestation
+
+
+def admitted(text: str, jwks: dict, issuer: str) -> bool:
+    """Whether the document in ``text`` is an ADMIT from this issuer."""
+    try:
+        document = json.loads(text, object_pairs_hook=unique_keys)
+        verify_document_attestation(document, jwks, issuer=issuer)
+        return (
+            is_valid_document(document)
+            and resolve_document_proof_ref(document)
+            and document["verdict"] == "VERIFIED"
+            and document["context"]["decision"]["admission"] == "ADMIT"
+        )
+    except (AttestationError, ValueError, RecursionError):
+        return False
+```
+
+Then check that `object.formal_statement` is about what you are deciding, for example this pull request at this commit. A genuine `ADMIT` for another commit is not one for this commit.
+
+The issuer must sign exactly as sections 2 and 7 of the spec say: `alg` `ES256` with an EC P-256 key, `typ` `qwed-context+jwt`, `qwed.version` `"1.1"`, and a `kid` that names the key in its JWKS. Another algorithm, such as RS256, is another format version, and the SDKs refuse it even when the issuer's JWKS holds an RSA key.
+
+The qwed-verification repository holds signed test vectors for this case in [`sdk-fixtures/documents/signed-by-another-issuer.json`](https://github.com/QWED-AI/qwed-verification/blob/main/sdk-fixtures/documents/signed-by-another-issuer.json): documents signed by an issuer that is not a QWED server, with the keys and `iss` to pin. Of its 44 documents, 4 verify and 40 must be refused, each with its reason. Two of the 4 that verify may still not be admitted: a signed `DENY`, and one whose `proof_ref` does not resolve.
+
 ## Working with Verification Context documents
 
 Verification Context v1.0 is exposed across every QWED surface as of v7.1.0:
