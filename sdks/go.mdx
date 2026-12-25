@@ -13,7 +13,7 @@ go get github.com/QWED-AI/qwed-verification/sdk-go/v18
 The module lives in the `sdk-go/` subdirectory and follows the main QWED version line, so its import path ends in the major version, `/v18` for 18.x. Releases are tagged `sdk-go/vX.Y.Z`. Pin a release with the version only:
 
 ```bash
-go get github.com/QWED-AI/qwed-verification/sdk-go/v18@v18.0.0
+go get github.com/QWED-AI/qwed-verification/sdk-go/v18@v18.0.1
 ```
 
 The major version is part of the import path. If you upgrade from an earlier major version, change every import, for example `sdk-go/v17` to `sdk-go/v18`. Read the [upgrade steps](https://github.com/QWED-AI/qwed-verification/releases/tag/v18.0.0).
@@ -63,7 +63,7 @@ client := qwed.NewClient("qwed_your_key",
 
 ## Server address
 
-The client sends your API key with every request to the base URL, which defaults to `http://localhost:8000`. In releases after v18.0.0, the client checks each request's URL before it sends it. It sends only over an `https://` URL with a host, or an `http://` URL to this machine: `localhost` in any case, or an address that `net.ParseIP` reads as loopback, such as `127.0.0.1` or `::1`. For any other base URL, such as `http://qwed.example.com`, every API request returns an error that wraps `ErrInsecureTransport`, and the client sends nothing. The error message names only the URL's scheme, host and port.
+The client sends your API key with every request to the base URL, which defaults to `http://localhost:8000`. From v19.0.0, the client checks each request's URL before it sends it. It sends only over an `https://` URL with a host, or an `http://` URL to this machine: `localhost` in any case, or an address that `net.ParseIP` reads as loopback, such as `127.0.0.1` or `::1`. For any other base URL, such as `http://qwed.example.com`, every API request returns an error that wraps `ErrInsecureTransport`, and the client sends nothing. The error message names only the URL's scheme, host and port.
 
 `NewClient` is unchanged and returns no error: the client refuses the address on each request, not when you create it. It also refuses a base URL with no host of its own, such as `https:/`, and one it can't read as a URL, with `ErrInsecureTransport`.
 
@@ -75,7 +75,7 @@ import (
     "errors"
     "log"
 
-    qwed "github.com/QWED-AI/qwed-verification/sdk-go/v18"
+    qwed "github.com/QWED-AI/qwed-verification/sdk-go/v19"
 )
 
 client := qwed.NewClient("qwed_live_8f3k2",

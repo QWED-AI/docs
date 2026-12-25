@@ -103,7 +103,7 @@ if not result["verified"]:
 ### Parameters
 
 <ParamField path="allowed_endpoints" type="list[str] | None" default="None">
-  URL prefixes or hostnames that agents can call. Pass `[]` to block all outbound calls. If `None`, uses a safe default list of AI API endpoints.
+  URLs or hostnames that agents can call. For a URL, the guard compares the scheme and the host, not the path or the port. A hostname allows both `http` and `https`. Pass `[]` to block all outbound calls. If `None`, uses a safe default list of AI API endpoints.
 </ParamField>
 
 <ParamField path="pii_checks" type="list[str] | None" default="None">
@@ -122,8 +122,8 @@ if not result["verified"]:
 
 ### Detected PII types
 
-- Social Security Numbers (SSN)
-- Credit card numbers (Visa, MasterCard, Amex, Discover)
+- Social Security Numbers (SSN) written with hyphens
+- Card numbers (Visa, MasterCard, Amex, Discover), alone or inside other text
 - Email addresses
 - US phone numbers
 - IBAN numbers
@@ -131,6 +131,21 @@ if not result["verified"]:
 - Private keys (RSA/EC)
 - JWT tokens
 - Bearer tokens
+
+<Warning>
+Use v18.0.1 or later. From v4.0.0 to v18.0.0, the guard missed a card number inside a sentence, and an SSN, an AWS access key, an IBAN or a JWT next to a letter or `_` ([GHSA-gx5x-fj2c-cg2h](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-gx5x-fj2c-cg2h)).
+</Warning>
+
+### What the guard does not find
+
+The guard searches the payload for known patterns. A payload that passes had no match. That does not prove it holds no sensitive data. v18.0.1 still misses:
+
+- **Data in the destination URL.** The guard checks where the URL goes and scans only the payload.
+- **Encoded data**, such as base64.
+- **An SSN with spaces, or as nine digits together.**
+- **Some data with other characters right next to it:** a card number or an SSN next to another digit, an IBAN right after a capital letter or a digit, an AWS access key right before a capital letter or a digit, and a JWT right after a letter or a digit when its second part does not start with `eyJ`.
+
+It also refuses some text that holds no such data. Four-digit numbers with only spaces between them are refused when four in a row read as a valid card number. Put commas between the numbers to avoid it.
 
 ---
 
@@ -267,7 +282,7 @@ if not result["verified"]:
 
 ### Detected sensitive patterns
 
-- Social Security Numbers (dash-separated, space-separated, contiguous)
+- Social Security Numbers written with hyphens or spaces, when no other digit is next to them, and nine digits together when no letter, digit or `_` is next to them
 - `CONFIDENTIAL` markers
 
 ---
@@ -422,7 +437,7 @@ names, pins = parse_startup_hook_allowlist(os.environ.get("QWED_ALLOWED_STARTUP_
 guard = StartupHookGuard(allowed_pth_files=names, pinned_pth_digests=pins)
 ```
 
-See [Startup environment integrity](/advanced/security-hardening#llm05-supply-chain-vulnerabilities) for how to take a file's digest.
+See [Startup environment integrity](/advanced/security-hardening#supply-chain) for how to take a file's digest.
 
 ---
 
