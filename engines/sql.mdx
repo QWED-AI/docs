@@ -42,6 +42,10 @@ Proving that a query is malicious is a successful proof, so a malicious query is
 
 `agent_message` never leaks detection rules, rule IDs, or raw parser output. Rule-level detail lives in `developer_fields`.
 
+<Warning>
+In releases after v19.0.0, a set operation (`UNION`, `INTERSECT` or `EXCEPT`) followed by two or more of `ORDER BY`, `LIMIT` and `OFFSET` has the same `proof_ref` in every process, also inside a CTE or a subquery. Before, its `proof_ref` could differ from one process to the next, so `/verification-context/from-diagnostic` could report a genuine verdict as `not_reproduced` after a restart or on another worker. A `proof_ref` you stored for such a query may not match the one it gets now. No verdict changes. Modifiers after a last operand in brackets, such as `SELECT 1 UNION (SELECT 2) OFFSET 2 LIMIT 5`, are read as written and their `proof_ref` doesn't change.
+</Warning>
+
 ### Admission is a separate decision
 
 Do not gate execution on `status` alone. `POST /verify/sql` returns an explicit `admission` field (`ADMIT` or `BLOCKED`) alongside the verdict. A malicious query is `VERIFIED` at the truth layer but `BLOCKED` at the admission layer. Gate on `admission` (or `developer_fields.is_valid`), never on `status == "VERIFIED"`.
