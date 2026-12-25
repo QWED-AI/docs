@@ -145,7 +145,7 @@ The guard searches the payload for known patterns. A payload that passes had no 
 - **An SSN with spaces, or as nine digits together.**
 - **Some data with other characters right next to it:** a card number or an SSN next to another digit, an IBAN right after a capital letter or a digit, an AWS access key right before a capital letter or a digit, and a JWT right after a letter or a digit when its second part does not start with `eyJ`.
 
-Releases after v18.0.1 find a JWT by its header. When the first part of text written `a.b.c` holds a JSON member named `alg`, the guard reports it as a JWT, whatever its claims are and whatever is right before it. The `alg` member may be in a nested object, and any letter of its name may be a JSON escape. This also finds an unsecured token (`header.claims.`, with no signature) and an encrypted token with an empty second part. A header alone, or a header with both other parts empty (`header..`), still passes.
+From v19.0.0, the guard finds a JWT by its header. When the first part of text written `a.b.c` holds a JSON member named `alg`, the guard reports it as a JWT, whatever its claims are and whatever is right before it. The `alg` member may be in a nested object, and any letter of its name may be a JSON escape. This also finds an unsecured token (`header.claims.`, with no signature) and an encrypted token with an empty second part. A header alone, or a header with both other parts empty (`header..`), still passes.
 
 It also refuses some text that holds no such data. Four-digit numbers with only spaces between them are refused when four in a row read as a valid card number. Put commas between the numbers to avoid it.
 
