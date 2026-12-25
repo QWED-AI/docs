@@ -64,7 +64,7 @@ When you pass `schema_ddl`, every table the query reads or writes must be declar
 
 With `schema_ddl`, the engine also expands `SELECT *` (qualified or not, such as `SELECT u.*`) against the declared columns. If the star covers a sensitive column, the query is not valid (`is_valid: false`) with a `CRITICAL` `sensitive_column_access` issue. Select the non-sensitive columns you need instead of `*`. Without `schema_ddl`, the engine can't tell which columns a star covers.
 
-In releases after v18.0.1, a plain `COUNT(*)` is not a star selection: it counts rows and reads no column, so `SELECT count(*) FROM users` is admitted over a table with a sensitive column. Every other star inside `COUNT` still covers the columns, so `count(users.*)`, `count(DISTINCT u.*)`, `COUNT(* EXCLUDE (id))`, `COUNT(*, id)` and a `COUNT(*)` called through a schema name (`x.count(*)`) are still refused, and so is `count(password)`. From v7.3.0 to v18.0.1, the engine also refused a plain `COUNT(*)` over such a table.
+From v19.0.0, a plain `COUNT(*)` is not a star selection: it counts rows and reads no column, so `SELECT count(*) FROM users` is admitted over a table with a sensitive column. Every other star inside `COUNT` still covers the columns, so `count(users.*)`, `count(DISTINCT u.*)`, `COUNT(* EXCLUDE (id))`, `COUNT(*, id)` and a `COUNT(*)` called through a schema name (`x.count(*)`) are still refused, and so is `count(password)`. From v7.3.0 to v18.0.1, the engine also refused a plain `COUNT(*)` over such a table.
 
 ```python
 import httpx
@@ -331,7 +331,7 @@ print(result.developer_fields["is_valid"])   # False
 
 Administrative and side-effecting statement families are reported as `admin_command` wherever they appear (see the table below). Beyond that, only read-only query types are admitted at the top level: `SELECT`, `UNION`, `INTERSECT`, `EXCEPT`, and their `WITH` and parenthesized forms. Any other top-level statement is reported as `non_read_only_statement` with `is_valid: false`, so the engine fails closed on statement types it doesn't recognize.
 
-In releases after v18.0.1, the same rule applies inside the query. Each of these must be a query (`SELECT`, a set operation, or their `WITH` and parenthesized forms) or `VALUES`:
+From v19.0.0, the same rule applies inside the query. Each of these must be a query (`SELECT`, a set operation, or their `WITH` and parenthesized forms) or `VALUES`:
 
 - The body of each CTE.
 - Each side of a `UNION`, `INTERSECT` or `EXCEPT`.
