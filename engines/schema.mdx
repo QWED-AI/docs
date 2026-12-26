@@ -26,7 +26,7 @@ It validates that:
 | Payload conforms to the schema | `VERIFIED` | `is_valid: true`, `constraint_id: "schema_verifier.schema_valid"` | Present |
 | Payload violates the schema | `VERIFIED` (as-invalid) | `is_valid: false`, `constraint_id: "schema_verifier.schema_violation"`, `issues` | Present |
 | Schema cannot be parsed | `BLOCKED` | `constraint_id: "schema_verifier.parse_error"` | `null` |
-| Unexpected validation error | `BLOCKED` | `constraint_id: "schema_verifier.validation_error"` | `null` |
+| Unexpected validation error, or data or schema holds a value JSON does not have | `BLOCKED` | `constraint_id: "schema_verifier.validation_error"` | `null` |
 
 A schema violation is a completed, proven verdict, so it is `VERIFIED` — read `developer_fields.is_valid` for the pass/fail outcome and `developer_fields.issues` for per-path detail. `proof_ref` is computed deterministically from a canonical JSON encoding of the schema plus the instance evidence. Unsupported values (non-finite floats such as `NaN` or `±inf`, hostile objects) and cyclic structures fail closed to `BLOCKED` instead of emitting a proof.
 
@@ -151,24 +151,60 @@ result = client.verify_schema(
 This fail-closed behavior for strict `additionalProperties: false` was hardened in the v5.1.x line. See the [changelog](/changelog-archive#qwed-verification-—-strict-additionalproperties-fail-closed) for the release notes.
 </Info>
 
+## Numbers, equality and formats
+
+The Schema Verifier reads numbers, equality and string formats as JSON Schema does, not by Python's own rules:
+
+- **`integer`.** A number with no fractional part is an integer, so `1.0` matches `type: integer`. A boolean is never a number.
+- **`multipleOf`.** The verifier compares exactly, on the decimal a float is written with. `0.3` is a multiple of `0.1`. A large integer is not rounded to a float first, so `100000000000000001` is not a multiple of `10.0`.
+- **`minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`.** A large integer and a float compare by the values they are written with.
+- **`enum` and `const`.** `true` is not `1` and `false` is not `0`, also inside arrays and objects. `1` and `1.0` are equal.
+
+```python
+from qwed_new.core.schema_verifier import SchemaVerifier
+
+verifier = SchemaVerifier()
+
+result = verifier.verify(1.0, {"type": "integer"})
+# -> status: "VERIFIED", developer_fields.is_valid: true
+
+result = verifier.verify(0.3, {"type": "number", "multipleOf": 0.1})
+# -> status: "VERIFIED", developer_fields.is_valid: true
+
+result = verifier.verify(1, {"enum": [True, False]})
+# -> status: "VERIFIED", developer_fields.is_valid: false, issue type: "enum_violation"
+```
+
+### Formats
+
+A `format` is advisory. A string that does not match its format gets a `format_violation` issue with severity `WARNING`, and the data stays valid. The verifier checks these formats and ignores any other format name:
+
+| Format | A matching string |
+|---|---|
+| `email` | Letters, digits, `.`, `_`, `%`, `+` or `-`, then `@`, a domain, and a final part of two or more letters |
+| `uri` | An `http` or `https` URI by RFC 3986, with a host. A space, a `[` that opens no IP address as the host, or a `%` that does not start an escape such as `%20` does not match |
+| `date` | `YYYY-MM-DD` with a day the calendar has (RFC 3339) |
+| `date-time` | An RFC 3339 date, `T`, a time of day and a zone (`Z` or `+hh:mm` / `-hh:mm`). A second of `60` matches only at 23:59 UTC |
+| `uuid` | Five groups of 8, 4, 4, 4 and 12 hexadecimal digits, in either case |
+| `ipv4` | Four parts from `0` to `255`, written in ASCII digits without leading zeros |
+
+The whole string must match: a final newline does not.
+
 ## Array validation
 
 The Schema Verifier supports standard JSON Schema array keywords including `uniqueItems`.
 
-### `uniqueItems` — fail-closed validation
+### `uniqueItems`
 
-When a schema sets `uniqueItems: true`, the verifier checks that every element in the array is distinct. If an element is unhashable or otherwise cannot be compared deterministically (for example, an object containing a Python `set`), the verifier **fails closed** — it reports a `uniqueness_validation_error` issue instead of silently passing.
-
-This ensures that unverifiable arrays are never treated as valid.
+When a schema sets `uniqueItems: true`, the verifier checks that no two items in the array are equal as JSON values. `[1, true]` has no duplicates, because `true` is not `1`. `[[0], [0.0]]` has a duplicate, because `0` and `0.0` are equal.
 
 **Issue types returned for `uniqueItems`:**
 
 | Issue type | Meaning |
 |---|---|
 | `uniqueness_violation` | Duplicate items were found in the array |
-| `uniqueness_validation_error` | Uniqueness could not be verified deterministically (fail-closed) |
 
-**Example — duplicate items:**
+**Example: duplicate items**
 
 ```python
 schema = {"type": "array", "uniqueItems": True}
@@ -177,20 +213,27 @@ result = client.verify_schema(obj=[1, 2, 2, 3], schema=schema)
 # -> developer_fields.is_valid: false, issue type: "uniqueness_violation"
 ```
 
-**Example — uncheckable items fail closed:**
+### Python values that are not JSON
+
+`SchemaVerifier.verify()` and `verify_ucp_transaction()` copy the data and the schema once into plain JSON values. Every check and the `proof_ref` evidence read that copy, so a change to your objects during the call reaches neither.
+
+- A tuple is an array.
+- A set is an array sorted by the `repr` of its items, so `{2, 10}` is `[10, 2]`.
+- A subclass of `dict`, `list`, `str`, `int` or `float` is read as that type.
+- A value JSON does not have, such as a `Decimal`, a date or an object key that is not a string, returns `BLOCKED` with `schema_verifier.validation_error`.
 
 ```python
+from qwed_new.core.schema_verifier import SchemaVerifier
+
+verifier = SchemaVerifier()
 schema = {"type": "array", "uniqueItems": True}
 
-# Items containing unhashable types cannot be compared deterministically
-result = client.verify_schema(obj=[{"bad": {1, 2}}, {"bad": {3, 4}}], schema=schema)
-# -> developer_fields.is_valid: false
-# -> issue type: "uniqueness_validation_error"
-# -> message: "uniqueItems could not be verified deterministically: ..."
+result = verifier.verify([{"bad": object()}, {"bad": object()}], schema)
+# -> status: "BLOCKED", constraint_id: "schema_verifier.validation_error"
 ```
 
 <Info>
-This fail-closed behavior shipped in v5.1.0. See the [changelog](/changelog-archive#v5-1-0-—-agent-state-governance-and-fail-closed-hardening) for the full release notes.
+`uniqueItems` failed closed from v5.1.0: items it could not compare got a `uniqueness_validation_error` issue. In releases after v18.0.1 the verifier no longer reports that issue type. Sets are compared as sorted arrays, and other values JSON does not have return `BLOCKED`. See the [changelog](/changelog#qwed-verification-—-schemaverifier-reads-numbers-equality-and-formats-as-json-schema-does).
 </Info>
 
 ## UCP transaction verification
