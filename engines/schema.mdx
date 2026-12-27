@@ -1,21 +1,21 @@
 ---
 sidebar_position: "11"
 title: "Schema verifier"
-description: "The QWED Schema Verifier combines Pydantic validation with embedded math constraints to enforce structural and numerical correctness in LLM output payloads."
+description: "The QWED Schema Verifier checks LLM output against a JSON Schema and works out totals and tax again, to catch wrong structure and wrong amounts."
 ---
 
 <Info>
 **Updated in v7.0.0 (breaking).** `SchemaVerifier.verify()` and `verify_ucp_transaction()` now return a [`DiagnosticResult`](/advanced/diagnostics) instead of an ad-hoc dict. A payload that violates its schema is `VERIFIED` (the check completed and proved the violation) with `developer_fields.is_valid: false` — `BLOCKED` is reserved for schemas the verifier cannot parse or validate. See the [changelog](/changelog-archive-v7-0#v7-0-0-—-full-diagnosticresult-engine-conformance) for migration details.
 </Info>
 
-The **Schema Verifier** goes beyond standard JSON validation. It combines **Pydantic** structure enforcement with **Symbolic Math** checks deeply embedded within the schema.
+The **Schema Verifier** checks data against a JSON Schema. It also works out money fields again, so it finds a wrong total in data with the right structure.
 
 ## How it works
 
 It validates that:
 
 1. **Structure:** The output matches the required JSON keys and types.
-2. **Logic:** The numeric values _inside_ the JSON are mathematically consistent (e.g., `total == sum(items)`).
+2. **Money fields:** In each object with a `subtotal`, `total` is `subtotal + tax - discount`, and `tax` is `subtotal × tax_rate` when the object has a `tax_rate`. The verifier checks only fields with these names that the schema declares. It doesn't add up line items.
 
 ## The `DiagnosticResult` contract
 
@@ -46,27 +46,25 @@ verifier = SchemaVerifier()
 schema = {
     "type": "object",
     "properties": {
-        "items": {"type": "array", "items": {"type": "number"}},
+        "subtotal": {"type": "number"},
+        "tax": {"type": "number"},
         "total": {"type": "number"}
     },
-    # QWED Extension: Math Logic
-    "qwed:constraints": [
-        "total == sum(items)"
-    ]
+    "required": ["subtotal", "tax", "total"]
 }
 
 response = verifier.verify(
-    {"items": [10, 20], "total": 30},
+    {"subtotal": 100, "tax": 8.25, "total": 108.25},
     schema
 )
 # -> status: "VERIFIED", developer_fields.is_valid: true
 
 response = verifier.verify(
-    {"items": [10, 20], "total": 300}, # LLM hallucinations
+    {"subtotal": 100, "tax": 8.25, "total": 110},  # wrong total
     schema
 )
 # -> status: "VERIFIED", developer_fields.is_valid: false
-# -> issue: total (300) != sum(items) (30)
+# -> issue: "Total mismatch: expected 108.25, got 110"
 ```
 
 Money arithmetic uses `Decimal`, not float tolerance — computed-total and tax checks quantize operands to the currency precision and compare exactly, so boundary transactions deterministically pass or fail.
@@ -253,7 +251,6 @@ From v5.1.0 to v19.0.0, `uniqueItems` failed closed: items it could not compare 
 
 ## When to use
 
-- **Invoice Processing:** Ensure line items sum to the total.
-- **Financial Reports:** Ensure balance sheets balance.
-- **Tax Forms:** Ensure calculated fields match underlying data.
+- **Invoice processing:** Check that the total is the subtotal plus tax, less the discount.
+- **Tax fields:** Check a tax amount against the subtotal and the rate.
 - **Strict API contracts:** Reject payloads with undeclared fields when `strict=True` and `additionalProperties: false` are combined.
