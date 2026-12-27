@@ -36,7 +36,13 @@ Malformed schemas also fail closed: non-dict `properties`, invalid `required` en
 
 ## Usage
 
+`SchemaVerifier` is a Python class in the `qwed` package. No server route or SDK client method calls it. The other examples on this page use the same `verifier`.
+
 ```python
+from qwed_new.core.schema_verifier import SchemaVerifier
+
+verifier = SchemaVerifier()
+
 schema = {
     "type": "object",
     "properties": {
@@ -49,15 +55,15 @@ schema = {
     ]
 }
 
-response = client.verify_schema(
-    obj={"items": [10, 20], "total": 30},
-    schema=schema
+response = verifier.verify(
+    {"items": [10, 20], "total": 30},
+    schema
 )
 # -> status: "VERIFIED", developer_fields.is_valid: true
 
-response = client.verify_schema(
-    obj={"items": [10, 20], "total": 300}, # LLM hallucinations
-    schema=schema
+response = verifier.verify(
+    {"items": [10, 20], "total": 300}, # LLM hallucinations
+    schema
 )
 # -> status: "VERIFIED", developer_fields.is_valid: false
 # -> issue: total (300) != sum(items) (30)
@@ -93,9 +99,9 @@ schema = {
     "additionalProperties": False
 }
 
-result = client.verify_schema(
-    obj={"name": "rahul", "role": "admin"},
-    schema=schema,
+result = verifier.verify(
+    {"name": "rahul", "role": "admin"},
+    schema,
     strict=True
 )
 # -> status: "VERIFIED", developer_fields.is_valid: false
@@ -106,9 +112,9 @@ result = client.verify_schema(
 **Example — declared-only payloads pass:**
 
 ```python
-result = client.verify_schema(
-    obj={"name": "rahul"},
-    schema=schema,
+result = verifier.verify(
+    {"name": "rahul"},
+    schema,
     strict=True
 )
 # -> status: "VERIFIED", developer_fields.is_valid: true
@@ -130,9 +136,9 @@ schema = {
     "required": ["user"]
 }
 
-result = client.verify_schema(
-    obj={"user": {"name": "rahul", "role": "admin"}},
-    schema=schema,
+result = verifier.verify(
+    {"user": {"name": "rahul", "role": "admin"}},
+    schema,
     strict=True
 )
 # -> status: "VERIFIED", developer_fields.is_valid: false
@@ -209,13 +215,13 @@ When a schema sets `uniqueItems: true`, the verifier checks that no two items in
 ```python
 schema = {"type": "array", "uniqueItems": True}
 
-result = client.verify_schema(obj=[1, 2, 2, 3], schema=schema)
+result = verifier.verify([1, 2, 2, 3], schema)
 # -> developer_fields.is_valid: false, issue type: "uniqueness_violation"
 ```
 
 ### Python values that are not JSON
 
-`SchemaVerifier.verify()` and `verify_ucp_transaction()` copy the data and the schema once into plain JSON values. Every check and the `proof_ref` evidence read that copy, so a change to your objects during the call reaches neither.
+`SchemaVerifier.verify()` and `verify_ucp_transaction()` copy the data and the schema once into plain JSON values. Every check and the `proof_ref` evidence read that copy, so a change you make to your objects after the copy reaches neither. Don't change them from another thread while the verifier copies them.
 
 - A tuple is an array.
 - A set is an array sorted by the `repr` of its items, so `{2, 10}` is `[10, 2]`.
