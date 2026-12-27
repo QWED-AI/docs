@@ -145,7 +145,7 @@ docker run -d -p 8000:8000 \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
   -e DATABASE_URL \
-  qwedai/qwed-verification:18.0.1
+  qwedai/qwed-verification:20.0.0
 ```
 
 Omit `DATABASE_URL` to use the SQLite database in the `qwed-data` volume. If you run an image from 8.0.0 to 15.0.1, also generate and pass `API_KEY_SECRET`: those releases refuse to start without it. The server names no model. For requests that use a provider (natural-language, logic, statistics, and fact), also pass the provider's settings, for example `-e ACTIVE_PROVIDER -e OPENAI_API_KEY -e OPENAI_MODEL`. The container doesn't read the `qwed init` settings on your host. The same applies to the signing-key command below.
@@ -166,7 +166,7 @@ docker run -p 8000:8000 \
   -e QWED_API_KEY_LOOKUP_SECRET \
   -e QWED_AUDIT_SECRET_KEY \
   -e QWED_CORS_ORIGINS="https://app.yourcompany.com" \
-  qwedai/qwed-verification:18.0.1
+  qwedai/qwed-verification:20.0.0
 ```
 
 Keep the key file out of version control. See [Signing keys](/advanced/attestations#signing-keys).
@@ -219,7 +219,7 @@ For production environments, QWED ships Kubernetes manifests in `deploy/kubernet
    </Tip>
 
 3. **Deploy Application**
-   `deploy/kubernetes/deployment.yaml` pins `docker.io/qwedai/qwed-verification:18.0.1`. The first tag of the API server image is 8.0.0. Don't point the Deployment at an earlier tag, because earlier tags ran the GitHub Action.
+   `deploy/kubernetes/deployment.yaml` pins `docker.io/qwedai/qwed-verification:20.0.0`. The first tag of the API server image is 8.0.0. Don't point the Deployment at an earlier tag, because earlier tags ran the GitHub Action.
    ```bash
    kubectl apply -f deploy/kubernetes/deployment.yaml
    kubectl apply -f deploy/kubernetes/service.yaml
@@ -382,6 +382,26 @@ From v9.0.0, QWED names no default model. Set the model variable of the provider
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Jaeger/OTLP Endpoint | `http://localhost:4317` |
+
+### Alerts
+
+The server alerts you on Slack when API keys are about to expire. That is the only alert QWED sends by itself. Your own code can send others with `AlertManager.send_alert`: medium alerts go to Slack, and high and critical alerts go to Slack and by email. These settings are optional. The server only logs an alert that no channel delivers.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `SLACK_WEBHOOK_URL` | Incoming webhook for Slack alerts. Keep it secret: anyone who has it can post to the channel | None |
+| `SMTP_HOST` | Mail server that sends the alerts | `smtp.gmail.com` |
+| `SMTP_PORT` | Port of the mail server | `587` |
+| `SMTP_USER`, `SMTP_PASSWORD` | Account that sends the mail. QWED also uses it to tell the owner of a leaked API key that QWED revoked the key | None |
+| `ALERT_EMAIL_TO` | Who gets alerts by email. Separate several addresses with commas | None. Without it, QWED sends no alert by email |
+
+The server ignores a `SLACK_WEBHOOK_URL` that names an internal address, and logs `Ignoring unsafe SLACK_WEBHOOK_URL` when it starts. From v20.0.0, it recognises more forms of such an address, for example an internal IPv4 address inside an IPv6 one.
+
+The server sends one alert about expiring keys for each organization. From v20.0.0, the alert lists up to 25 of the keys and counts the rest. Before, it named only the first one.
+
+<Warning>
+**Check your logs if a Slack alert ever failed before v20.0.0.** Look for `Failed to send Slack alert`. Earlier releases wrote the webhook's URL into that line. If other people can read those logs, replace the webhook. From v20.0.0, the line holds only the kind of error and the HTTP status.
+</Warning>
 
 ---
 
