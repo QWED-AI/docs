@@ -31,7 +31,7 @@ See [The `DiagnosticResult` contract](/engines/sql#the-diagnosticresult-contract
 
 **v19.0.0** · [GitHub PR #859](https://github.com/QWED-AI/qwed-verification/pull/859) · [Issue #652](https://github.com/QWED-AI/qwed-verification/issues/652) · [Issue #650](https://github.com/QWED-AI/qwed-verification/issues/650) · [Issue #721](https://github.com/QWED-AI/qwed-verification/issues/721)
 
-> `SQLVerifier` and `SQLGuard` checked the type of the top statement, and refused the listed destructive and administrative statements anywhere below it. Another statement inside a CTE was admitted: `WITH c AS (COMMIT) SELECT 1`, and the same with `INSTALL httpfs`, `KILL 1` or `REFRESH TABLE users`. The qwed-verification changelog notes that no database is known to run these there.
+> `SQLVerifier` and `SQLGuard` checked the type of the top statement, and refused the listed destructive and administrative statements anywhere below it. Another statement inside a CTE was admitted: `WITH c AS (COMMIT) SELECT 1`, and the same with `INSTALL httpfs` or `KILL 1`. The qwed-verification changelog notes that no database is known to run these there.
 
 ### What changed
 
@@ -41,7 +41,7 @@ See [The `DiagnosticResult` contract](/engines/sql#the-diagnosticresult-contract
 - **`SQLGuard` names a passed write.** With `allow_mutation=True`, the pass message for a write starts with `One data change`, not `One read-only statement`. The decision is the same.
 
 <Warning>
-**Statements inside a CTE or subquery are refused.** Before: a query such as `WITH c AS (COMMIT) SELECT 1` was admitted. After: it is `VERIFIED` with `admission: "BLOCKED"` and `constraint_id: "sql_verifier.malicious"`, and `SQLGuard` returns `ADMIN_COMMAND_BLOCKED`. Use a query as the body of each CTE and subquery.
+**A statement other than a query inside a CTE or subquery is refused.** Before: a query such as `WITH c AS (COMMIT) SELECT 1` was admitted. After: it is `VERIFIED` with `admission: "BLOCKED"` and `constraint_id: "sql_verifier.malicious"`, and `SQLGuard` returns `ADMIN_COMMAND_BLOCKED`. Use a query as the body of each CTE and subquery, apart from the exceptions above.
 </Warning>
 
 See [Statements are classified across the whole query tree](/engines/sql#statements-are-classified-across-the-whole-query-tree) and [Schema compliance](/engines/sql#schema-compliance).

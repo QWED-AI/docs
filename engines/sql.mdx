@@ -318,7 +318,7 @@ The check reads operator names only. The engine never connects to your database,
 
 ### Statements are classified across the whole query tree
 
-The engine inspects every node of the parsed query, not just the top-level statement. A data-modifying statement hidden in a CTE or subquery is reported as `destructive_command`, even though the outer statement is a `SELECT`:
+The engine inspects every node of the parsed query, not just the top-level statement. By default, the engine reports a data-modifying statement hidden in a CTE or subquery as `destructive_command`, even though the outer statement is a `SELECT`:
 
 ```python
 import httpx
@@ -341,7 +341,7 @@ From v19.0.0, the same rule applies inside the query. Each of these must be a qu
 - Each side of a `UNION`, `INTERSECT` or `EXCEPT`.
 - The body of each subquery. In a `FROM`, a parenthesized table or join is allowed too.
 
-Any other statement in one of these places is reported as a `CRITICAL` `admin_command` issue that names it, such as `'Commit' stands where only a query may; it is blocked.` The query is not valid (`is_valid: false`), and the result is `VERIFIED` with `constraint_id: "sql_verifier.malicious"` and `admission: "BLOCKED"`. Examples are `WITH c AS (COMMIT) SELECT 1`, and the same with `ROLLBACK`, `INSTALL httpfs`, `KILL 1`, `SHOW TABLES`, `EXPLAIN SELECT 1`, `REFRESH TABLE users` or `CHECKPOINT` as the body. A statement the engine already reports as `destructive_command` or `admin_command`, such as a `DELETE` in a CTE, keeps that issue only. Statements that are never part of a query, such as `COMMIT` or `DESCRIBE`, are also refused where a value belongs, such as `SELECT (DESCRIBE users)` or `SELECT ARRAY(COMMIT)` in BigQuery.
+Any other statement in one of these places is reported as a `CRITICAL` `admin_command` issue that names it, such as `'Commit' stands where only a query may; it is blocked.` The query is not valid (`is_valid: false`), and the result is `VERIFIED` with `constraint_id: "sql_verifier.malicious"` and `admission: "BLOCKED"`. Examples are `WITH c AS (COMMIT) SELECT 1`, and the same with `ROLLBACK`, `INSTALL httpfs`, `KILL 1` or `CHECKPOINT` as the body. Some statements, such as `SHOW TABLES` or `EXPLAIN SELECT 1`, get this answer only in a dialect that can parse them there, such as `mysql`. In the others the result is `BLOCKED` with `sql_verifier.parse_error`. A statement the engine already reports as `destructive_command` or `admin_command`, such as a `DELETE` in a CTE, keeps that issue only. Statements that are never part of a query, such as `COMMIT` or `DESCRIBE`, are also refused where a value belongs, such as `SELECT (DESCRIBE users)` or `SELECT ARRAY(COMMIT)` in BigQuery.
 
 These stay allowed:
 
