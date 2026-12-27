@@ -356,10 +356,14 @@ client = QWEDLocal(
 From v20.0.0, `engine_timeout` sets how many seconds SymPy or Z3 may work on the model's expression or formula. The default is `10`. `QWEDLocal` takes a number above `0` and at most `3600`, and raises `ValueError` for any other value, including `True` or `False`.
 
 ```python
+import os
+
+from qwed_sdk import QWEDLocal
+
 client = QWEDLocal(
     provider="openai",
     model="gpt-4o-mini",
-    api_key="...",
+    api_key=os.environ["OPENAI_API_KEY"],
     engine_timeout=5,  # seconds for SymPy or Z3 (default: 10)
 )
 ```
@@ -367,7 +371,7 @@ client = QWEDLocal(
 - **`verify_math`** runs SymPy in a maths worker process: the evaluation of the model's expression and its comparison with the model's answer. `QWEDLocal` stops the worker at the limit.
 - **`verify_logic`** gives Z3 the limit as its solver timeout.
 
-`engine_timeout` is not a deadline for the whole call. The model calls come on top, and so do reading the formula before Z3 gets it, starting a maths worker, and waiting for a busy one. The wait for a free worker can take up to `engine_timeout` seconds again.
+`engine_timeout` is not a deadline for the whole call. These come on top: the model calls, reading the formula before Z3 gets it, starting a maths worker, and waiting for a busy one. The wait for a free worker can take up to `engine_timeout` seconds again.
 
 A check that does not finish decides nothing, and `QWEDLocal` does not cache it:
 
@@ -381,7 +385,7 @@ When `verify_math` refuses an expression or SymPy raises an error, `error` gives
 
 - A worker starts without your main script, so a script with no `if __name__ == "__main__":` guard does not run again.
 - A forked process starts its own workers.
-- When you interrupt a call (Ctrl+C, or a notebook's stop button), `QWEDLocal` stops its job.
+- When you interrupt a call (`Ctrl+C`, or a notebook's stop button), `QWEDLocal` stops its job.
 - A daemonic `multiprocessing` process cannot start a worker, so `verify_math` returns `UNKNOWN` there.
 - A program frozen with PyInstaller must call `multiprocessing.freeze_support()` first. Otherwise `verify_math` returns `UNKNOWN`.
 
