@@ -210,6 +210,12 @@ From v15.0.0, no SDK fetches keys over plain `http://` from a host other than `l
 
 From v18.0.0, the Python `QWEDClient` and `QWEDAsyncClient` also refuse such a base URL when you create them, because they would send the API key in clear text. They raise `InsecureTransportError` unless you pass `allow_insecure_http=True`. Such a client still doesn't fetch keys over plain http from another machine, so pin the server's keys with `jwks=` to verify its attestations. See [Server address](/sdks/python#server-address).
 
+From v19.0.0, the TypeScript `QWEDClient` refuses such a `baseUrl` the same way. It throws `InsecureTransportError` unless you pass `allowInsecureHttp: true`. Such a client still doesn't fetch keys over plain http from another machine, so pass the server's keys as `jwks` to verify its attestations. See [Server address](/sdks/typescript#server-address).
+
+From v19.0.0, the Go client refuses such a base URL on each API request, with an error that wraps `ErrInsecureTransport`, unless you add `qwed.WithAllowInsecureHTTP()`. That option never opens the key fetch: `GetJWKS` still returns `ErrInsecureKeyFetch`, so pin the server's keys with `WithJWKS` to verify its attestations. See [Server address](/sdks/go#server-address).
+
+From v19.0.0, the Rust client refuses such a base URL on each API request with `Error::InsecureTransport`, unless you add `.with_allow_insecure_http()`. That option never opens the key fetch, which still returns `AttestationError::KeysUnavailable`, so pin the server's keys with `.with_jwks(jwks)` to verify its attestations. See [Server address](/sdks/rust#server-address).
+
 | SDK | Error | Check a URL yourself |
 |-----|-------|----------------------|
 | Python | `InsecureKeyFetchError`, a subclass of `KeysUnavailableError` | `key_fetch_refusal(base_url)` |
