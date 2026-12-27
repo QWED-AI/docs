@@ -231,9 +231,9 @@ print(result["verified"])  # False
 print(result["flags"])  # ["NOT_READ_IN_FULL: [description] a Description cannot be read, or holds too much"]
 ```
 
-Bytes that aren't valid UTF-8, or UTF-16 or UTF-32 that starts with a byte order mark, are searched and also get the flag.
+The guard reads bytes in full when they are valid UTF-8, or UTF-16 or UTF-32 that starts with a byte order mark. It searches any other bytes too, and adds the flag.
 
-`verify_server_config` reads a server's `tools` under `mcpServers` in each form a configuration can give them: a list or another sequence, an object of tool definitions keyed by tool name, or a single definition. It scans the names an object of tools gives them too. An object whose keys are all definition fields that hold objects (`inputSchema`, `outputSchema`, `annotations`, `execution`, `_meta` and `parameters`) could be either form, so the guard reads all of it as one definition, and `scan_parameters=False` leaves none of it out. A top-level `tools` value must still be a list, and any other value raises `ValueError`.
+`verify_server_config` reads a server's `tools` under `mcpServers` in each form a configuration can give them: a list or another sequence, an object of tool definitions keyed by tool name, or a single definition. It scans the names an object of tools gives them too. An object whose keys are all definition fields that hold objects (`inputSchema`, `outputSchema`, `annotations`, `execution`, `_meta` and `parameters`) could be either form. The guard then reads all of it as one definition. `scan_parameters=False` leaves no part of such an object out. A top-level `tools` value must still be a list, and any other value raises `ValueError`.
 
 ---
 
