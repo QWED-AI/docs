@@ -67,7 +67,7 @@ response = verifier.verify(
 # -> issue: "Total mismatch: expected 108.25, got 110"
 ```
 
-Money arithmetic uses `Decimal`, not float tolerance — computed-total and tax checks quantize operands to the currency precision and compare exactly, so boundary transactions deterministically pass or fail.
+Money arithmetic uses `Decimal`, with no tolerance. The verifier never rounds a claimed amount. It rounds only the tax it computes itself, once, half even, to the currency's minor unit.
 
 ## Object validation
 
@@ -246,8 +246,16 @@ From v5.1.0 to v19.0.0, `uniqueItems` failed closed: items it could not compare 
 
 - **Complete verdict fields on every path** — the result always carries `transaction_type`, `currency`, and `schema_verifier.ucp_*` constraint ids in `developer_fields`, for both valid and violated verdicts.
 - **Type safety** — string or `None` amount fields and non-dict transactions produce deterministic verdicts instead of raising `TypeError` or `AttributeError`.
-- **Exact money arithmetic** — computed-total and tax checks use `Decimal` quantized to the currency precision, removing the previous `0.01` float tolerance.
+- **Exact money arithmetic** — total and tax checks use `Decimal`, with no tolerance.
 - **`tax` is selected by key presence, not truthiness** — a declared `tax: 0` is used instead of silently falling back to `tax_amount`.
+
+From v18.0.0 ([GHSA-wmqm-r7m7-wqfm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-wmqm-r7m7-wqfm)), the verifier compares each claimed amount as you give it. From v2.4.0 to v17.0.3, it rounded a claimed tax or total first, so it admitted a total that was wrong by less than a cent in dollars, or by up to 4 fils in Kuwaiti dinars. No server route uses this class. The rules from v18.0.0:
+
+- **An amount finer than the currency's minor unit is an error.** `108.254` in `USD` gets a `currency_precision` issue.
+- **`tax` and `tax_amount` must agree** when a transaction gives both.
+- **The verifier knows the ISO 4217 currencies, BTC and ETH.** Any other code, such as `XAU` or lower-case `usd`, makes the result `UNVERIFIABLE` with `schema_verifier.unknown_currency`.
+
+The transaction is in QWED's own flat format, with decimal amounts such as `108.25`. It isn't a Universal Commerce Protocol checkout. For those, use [QWED-UCP](/ucp/overview).
 
 ## When to use
 
