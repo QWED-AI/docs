@@ -161,17 +161,17 @@ These check a document from an issuer you pinned:
 - Python: `verify_document_attestation(document, jwks, issuer="did:web:issuer.example")` from `qwed_sdk`. It checks the attestation only.
 - CLI: `qwed context validate --jwks-file issuer-jwks.json --issuer did:web:issuer.example document.json`, and the same options on `qwed context resolve`. See [`qwed context`](/advanced/cli).
 
-These don't:
+These check with your QWED server's keys, so they don't:
 
 - A QWED server's `POST /verification-context/validate` and `/resolve` check the attestation with that server's own key, so they answer `attestation_invalid` for another issuer's document. `QWEDClient.validate_verification_context()` and `resolve_verification_context()` ask the server, so they answer the same.
-- `QWEDClient.verify_document_attestation()` checks with the client's keys: the server's, or the `jwks` you created the client with. Its `issuer` argument changes the `iss` it expects, not the keys, so it refuses another issuer's document.
+- `QWEDClient.verify_document_attestation()` checks with the client's keys. A client that uses your server's keys refuses another issuer's document, because the `issuer` argument changes only the `iss` it expects. A client you created with the other issuer's `jwks` and `issuer` does verify it.
 
 A verified attestation says who issued the document. It does not admit it. Check in this order, and refuse at the first failure:
 
 ```python
 import json
 
-from qwed_new.core.json_text import unique_keys
+from qwed_new.core.json_text import unique_keys  # part of the qwed package
 from qwed_sdk import AttestationError, is_valid_document, resolve_document_proof_ref, verify_document_attestation
 
 

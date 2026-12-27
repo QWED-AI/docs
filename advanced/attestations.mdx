@@ -100,7 +100,7 @@ client = QWEDClient(api_key="qwed_live_8f3k2", base_url="https://qwed.example.co
 
 `QWEDAsyncClient` takes the same `issuer` argument. The TypeScript, Go and Rust SDKs already take an issuer when they verify.
 
-The Python SDK expects exactly one issuer and compares it with the token's `iss` itself, character for character, whatever PyJWT version is installed. A token that names another issuer raises `AttestationError` ("attestation claims do not verify (issuer differs)"). `issuer=None`, on a call or a client, means `did:qwed:node:local`. A list of issuers, an empty string, or any other value that isn't text raises `AttestationError` ("the issuer to expect must be one issuer, as text"). To accept tokens from two issuers, verify each with that issuer and its own keys. For documents another product signs, see [Documents from another issuer](/specs/verification-context#documents-from-another-issuer).
+The Python SDK expects exactly one issuer and compares it with the token's `iss` itself, character for character, whatever PyJWT version is installed. A token that names another issuer raises `AttestationError` ("attestation claims do not verify (issuer differs)"). `issuer=None` means the default issuer, `did:qwed:node:local`, when you create a client or call a module function. On a client method, leaving `issuer` out or passing `None` means the client's own issuer. A list of issuers, an empty string, or any other value that isn't text raises `AttestationError` ("the issuer to expect must be one issuer, as text"). To accept tokens from two issuers, verify each with that issuer and its own keys. For documents another product signs, see [Documents from another issuer](/specs/verification-context#documents-from-another-issuer).
 
 ### Audience
 
