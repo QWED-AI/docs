@@ -79,6 +79,10 @@ try {
 
 The client doesn't follow redirects, because a redirect could take the API key and a request body to another server. When the server answers an API request with `301`, `302`, `303`, `307` or `308`, or a browser reports an opaque redirect, the client throws a `QWEDError` with the code `QWED-TRANSPORT-002` and sends nothing on. Any other `3xx` status is an HTTP error, `HTTP-<status>`. A redirect on the attestation key fetch is a key fetch failure, `QWED-ATTEST-001`.
 
+<Warning>
+**Node can still send local requests to a proxy.** When you run Node with `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, and `HTTP_PROXY` is set, a request for `http://localhost` goes to that proxy with the API key and the query in clear text. Set `NO_PROXY=localhost,127.0.0.1`, and add any other local address you use. [Issue #856](https://github.com/QWED-AI/qwed-verification/issues/856) tracks the fix.
+</Warning>
+
 To check an address yourself, call `transportIsProtected(baseUrl, allowPlainHttp)`. It returns `true` for an address the client accepts, and takes a string or a `URL` made with the SDK's own `URL`. It refuses any other value, such as a `URL` made in another realm: pass its `href`.
 
 ## Reading a result
