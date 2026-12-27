@@ -64,6 +64,16 @@ When you pass `schema_ddl`, every table the query reads or writes must be declar
 
 With `schema_ddl`, the engine also expands `SELECT *` (qualified or not, such as `SELECT u.*`) against the declared columns. If the star covers a sensitive column, the query is not valid (`is_valid: false`) with a `CRITICAL` `sensitive_column_access` issue. Select the non-sensitive columns you need instead of `*`. Without `schema_ddl`, the engine can't tell which columns a star covers.
 
+From v19.0.0 ([GHSA-p7q5-qh55-p85x](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-p7q5-qh55-p85x)), the engine also refuses a query that reads a sensitive column through a join, because the result shows whether a guessed value is right:
+
+| Join | Without `schema_ddl` | With `schema_ddl` |
+| --- | --- | --- |
+| `JOIN logins USING (password)` | Refused, `sensitive_column_access` | Refused, `sensitive_column_access` |
+| `NATURAL JOIN` on a shared sensitive column | `BLOCKED`, `sql_verifier.unknown_join_columns` | Refused, `sensitive_column_access` |
+| `NATURAL JOIN` on other columns | `BLOCKED`, `sql_verifier.unknown_join_columns` | Admitted |
+
+A `NATURAL JOIN` doesn't name the columns it compares. Pass `schema_ddl`, or write the join with `ON` or `USING`.
+
 ```python
 import httpx
 
