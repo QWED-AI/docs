@@ -5,7 +5,29 @@ description: "Release notes for the QWED Protocol: version history, new guards, 
 
 All notable changes to the QWED platform, listed by release.
 
-Jump to: [GitHub Action outputs and scan verdicts](#qwed-verification-—-the-github-action-declares-every-output-and-a-complete-scan-with-findings-is-verified) · [Card numbers inside a sentence](#qwed-verification-—-exfiltrationguard-finds-card-numbers-inside-a-sentence) · [Python SDK refuses plain http to another machine](#qwed-verification-—-the-python-sdk-refuses-plain-http-to-another-machine) · [LangChain and CrewAI integrations work on 1.x](#qwed-verification-—-the-langchain-and-crewai-integrations-work-on-1-x) · [Slow requests no longer stop the server](#qwed-verification-—-slow-requests-no-longer-stop-the-whole-server) · [QWED-UCP v0.8.0](#qwed-ucp-v0-8-0-—-verification-context-documents-and-v3-attestation-tokens) · [QWED-UCP v0.7.1](#qwed-ucp-v0-7-1-—-minor-format-checkouts-need-line_items-and-ucp-version) · [QWED-UCP v0.7.0](#qwed-ucp-v0-7-0-—-amounts-in-signed-integer-minor-units-as-ucp-defines-them) · [QWED-UCP v0.6.1](#qwed-ucp-v0-6-1-—-the-github-action-fails-on-an-empty-transaction-file) · [QWED-UCP v0.6.0](#qwed-ucp-v0-6-0-—-every-amount-is-worked-out-again-from-its-basis) · [QWED-UCP v0.5.0 Express Money guard](#qwed-ucp-v0-5-0-—-the-express-money-guard-fails-closed) · [QWED-UCP ISO 4217 minor units](#qwed-ucp-—-money-guards-use-iso-4217-minor-units-and-never-round-a-claimed-amount) · [QWED-UCP middleware gate and fail-open](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) · [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [GitHub Action fail_on_findings fails closed](#qwed-verification-—-the-github-action-fail_on_findings-input-fails-closed) · [qwed_new.core.cache removed](#qwed-verification-—-qwed_new-core-cache-is-removed) · [SQL refuses unknown, null and empty dialects](#qwed-verification-—-sql-refuses-unknown-null-and-empty-dialects) · [QWEDLocal cache environment and console output](#qwed-verification-—-qwedlocal-binds-what-it-caches-to-its-environment-and-console-output-cannot-end-a-verify-call) · [Maths context applied or refused](#qwed-verification-—-a-maths-context-is-applied-or-refused-never-ignored) · [Batch maths tokens sign the evaluated text](#qwed-verification-—-a-token-signs-the-statement-its-engine-evaluated) · [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref)
+Jump to: [GitHub Action outputs and scan verdicts](#qwed-verification-—-the-github-action-declares-every-output-and-a-complete-scan-with-findings-is-verified) · [Server alerts](#qwed-verification-—-server-alerts-keep-the-webhook-secret-and-have-no-default-recipient) · [SQL joins on protected columns](#qwed-verification-—-sql-refuses-a-protected-column-read-by-a-join) · [Card numbers inside a sentence](#qwed-verification-—-exfiltrationguard-finds-card-numbers-inside-a-sentence) · [Python SDK refuses plain http to another machine](#qwed-verification-—-the-python-sdk-refuses-plain-http-to-another-machine) · [LangChain and CrewAI integrations work on 1.x](#qwed-verification-—-the-langchain-and-crewai-integrations-work-on-1-x) · [SchemaVerifier rounding](#qwed-verification-—-schemaverifier-never-rounds-a-claimed-amount) · [Slow requests no longer stop the server](#qwed-verification-—-slow-requests-no-longer-stop-the-whole-server) · [QWED-UCP v0.8.0](#qwed-ucp-v0-8-0-—-verification-context-documents-and-v3-attestation-tokens) · [QWED-UCP v0.7.1](#qwed-ucp-v0-7-1-—-minor-format-checkouts-need-line_items-and-ucp-version) · [QWED-UCP v0.7.0](#qwed-ucp-v0-7-0-—-amounts-in-signed-integer-minor-units-as-ucp-defines-them) · [QWED-UCP v0.6.1](#qwed-ucp-v0-6-1-—-the-github-action-fails-on-an-empty-transaction-file) · [QWED-UCP v0.6.0](#qwed-ucp-v0-6-0-—-every-amount-is-worked-out-again-from-its-basis) · [QWED-UCP v0.5.0 Express Money guard](#qwed-ucp-v0-5-0-—-the-express-money-guard-fails-closed) · [QWED-UCP ISO 4217 minor units](#qwed-ucp-—-money-guards-use-iso-4217-minor-units-and-never-round-a-claimed-amount) · [QWED-UCP middleware gate and fail-open](#qwed-ucp-—-the-fastapi-and-express-middleware-verify-the-full-path-without-case-and-fail-open-needs-an-acknowledgment) · [QWED-UCP consume-once registry](#qwed-ucp-—-attestation-tokens-verify-once-across-workers-that-share-a-registry) · [QWED-UCP v0.4.0](#qwed-ucp-v0-4-0-—-attestationguard-signs-only-checkouts-it-verifies) · [GitHub Action fail_on_findings fails closed](#qwed-verification-—-the-github-action-fail_on_findings-input-fails-closed) · [qwed_new.core.cache removed](#qwed-verification-—-qwed_new-core-cache-is-removed) · [SQL refuses unknown, null and empty dialects](#qwed-verification-—-sql-refuses-unknown-null-and-empty-dialects) · [QWEDLocal cache environment and console output](#qwed-verification-—-qwedlocal-binds-what-it-caches-to-its-environment-and-console-output-cannot-end-a-verify-call) · [Maths context applied or refused](#qwed-verification-—-a-maths-context-is-applied-or-refused-never-ignored) · [Batch maths tokens sign the evaluated text](#qwed-verification-—-a-token-signs-the-statement-its-engine-evaluated) · [TypeScript, Go and Rust SDKs rebuild a proof_ref](#qwed-verification-—-the-typescript-go-and-rust-sdks-rebuild-a-canonical-proof_ref)
+
+---
+
+## QWED Verification — Server alerts keep the webhook secret and have no default recipient
+
+**v20.0.0** · [GitHub PR #871](https://github.com/QWED-AI/qwed-verification/pull/871) · [GitHub PR #872](https://github.com/QWED-AI/qwed-verification/pull/872) · [GitHub PR #869](https://github.com/QWED-AI/qwed-verification/pull/869) · [Issue #870](https://github.com/QWED-AI/qwed-verification/issues/870) · [Issue #536](https://github.com/QWED-AI/qwed-verification/issues/536)
+
+> A failed Slack alert wrote the webhook's URL to the log, and anyone who has that URL can post to the channel. The alert for expiring API keys named only the first key of an organization. With SMTP set and `ALERT_EMAIL_TO` not, a high or critical alert went to the maintainer of QWED and not to you.
+
+### What changed
+
+- **The log no longer holds the webhook's URL.** It has the kind of error and the HTTP status.
+- **One alert names all the expiring keys.** The server sends one alert for each organization, with up to 25 keys in the order they expire and a count of the rest.
+- **The server can send a failed alert again.** Before, it recorded an alert that no channel delivered as sent, and dropped a second try within 15 minutes.
+- **`ALERT_EMAIL_TO` has no default.** Without it, QWED sends no alert by email, and the log names the missing setting. No code in QWED sends a high or critical alert, but your own code can, with `AlertManager.send_alert`.
+- **The server recognises more internal addresses.** It ignores a `SLACK_WEBHOOK_URL` with an internal IPv4 address inside an IPv6 one, or with a dot at the end.
+
+<Warning>
+**Check your logs if a Slack alert ever failed.** Look for `Failed to send Slack alert`, and replace the webhook if other people can read those logs.
+</Warning>
+
+See [Alerts](/advanced/deployment#alerts).
 
 ---
 
@@ -33,6 +55,26 @@ Jump to: [GitHub Action outputs and scan verdicts](#qwed-verification-—-the-gi
 </Warning>
 
 See [Scan paths](/advanced/github-action#scan-paths) and [The Verification Context document is unsigned](/advanced/github-action#the-verification-context-document-is-unsigned).
+
+---
+
+## QWED Verification — SQL refuses a protected column read by a join
+
+**v19.0.0** · [GHSA-p7q5-qh55-p85x](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-p7q5-qh55-p85x) · [Release notes](https://github.com/QWED-AI/qwed-verification/releases/tag/v19.0.0)
+
+> `SQLVerifier` looked for protected columns only where a query names one as a column. It admitted `JOIN logins USING (password)`, and a `NATURAL JOIN` on a shared `password`. Such a query shows whether a guessed value is right. The advisory lists versions up to v18.0.1 as affected.
+
+### What changed
+
+- **`USING` and `NATURAL JOIN`.** The engine refuses both when they compare a protected column. With `schema_ddl`, it works out which columns a `NATURAL JOIN` compares. Without a schema, it refuses a `NATURAL JOIN` of two tables with `sql_verifier.unknown_join_columns`.
+- **Other ways to read a protected column.** The engine also refuses `(u).password`, a field such as `password.hash`, an array path (`FROM u.password` in a BigQuery or Redshift subquery), the end of a slice (`arr[:password]`) and the unit of a date function (`date_trunc(password, at)`).
+- **Still admitted.** A key inside a JSON value, such as `data->>'password'`, is not a column.
+
+<Warning>
+**A `NATURAL JOIN` needs a schema.** Pass `schema_ddl`, or write the join with `ON` or `USING`. A bound parameter named like a protected column inside an array index (`arr[:password]`) needs another name.
+</Warning>
+
+See [Schema compliance](/engines/sql#schema-compliance).
 
 ---
 
@@ -111,6 +153,23 @@ The callback and the CrewAI `QWEDVerifiedAgent` took `block_on_failure`, stored 
 </Warning>
 
 See [LangChain integration](/integrations/langchain).
+---
+
+## QWED Verification — SchemaVerifier never rounds a claimed amount
+
+**v18.0.0** · [GHSA-wmqm-r7m7-wqfm](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-wmqm-r7m7-wqfm) · [GitHub PR #831](https://github.com/QWED-AI/qwed-verification/pull/831) · [Issue #818](https://github.com/QWED-AI/qwed-verification/issues/818)
+
+> `SchemaVerifier` rounded a claimed tax or total before it compared it, and read most currencies at two decimal places. It admitted a total that was wrong by less than a cent in dollars, or by up to 4 fils in Kuwaiti dinars. The advisory lists v2.4.0 to v17.0.3 as affected. No server route uses this class.
+
+### What changed
+
+- **Claims stay as given.** The verifier rounds only the tax it computes itself, once, half even. With a currency set, the evidence names that rounding as `tax_rounding`, so those `proof_ref` values change.
+- **An amount finer than the currency's minor unit is an `ERROR`.** It was a `WARNING`, and only for floats.
+- **`tax` and `tax_amount` that differ are refused.**
+- **Currencies follow ISO 4217.** BTC and ETH stay as they were. Any other code is `UNVERIFIABLE` with `schema_verifier.unknown_currency`.
+
+See [UCP transaction verification](/engines/schema#ucp-transaction-verification).
+
 ---
 
 ## QWED Verification — Slow requests no longer stop the whole server
