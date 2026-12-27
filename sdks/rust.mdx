@@ -46,6 +46,42 @@ let client = QWEDClient::with_options(
 );
 ```
 
+## Server address
+
+The client sends your API key with every request to the base URL, which defaults to `http://localhost:8000`. From v19.0.0, the client checks each request's URL before it sends it. It sends only over an `https://` URL with a host, or an `http://` URL to this machine: `localhost`, or a host that parses as a loopback IP address, such as `127.0.0.1` or `[::1]`. For any other base URL, such as `http://qwed.example.com`, every API request returns `Error::InsecureTransport`, and the client sends nothing. The error message names only the URL's scheme, host and port.
+
+`QWEDClient::new` and `QWEDClient::with_options` still return `Self`: the client refuses the address on each request, not when you create it. It also refuses a base URL with no host, such as `https://` or `https:/`, and one it can't parse, with `Error::InsecureTransport`.
+
+Where the network between the client and the server is trusted, such as a private network or a container network, add `.with_allow_insecure_http()` to use plain http to another host:
+
+```rust
+use qwed::{Error, QWEDClient};
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() {
+    let client = QWEDClient::with_options(
+        "qwed_live_8f3k2",
+        "http://qwed:8000",
+        Duration::from_secs(30),
+    )
+    .with_allow_insecure_http();
+
+    match client.verify_math("2 + 2 = 4").await {
+        Ok(result) => println!("Admitted: {}", result.is_admitted()),
+        Err(Error::InsecureTransport(message)) => eprintln!("Refused QWED server address: {}", message),
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
+- `.with_allow_insecure_http()` opens `http://` only, for API requests. A URL of another scheme stays refused.
+- It never opens the attestation key fetch. From such a URL, the key fetch returns `AttestationError::KeysUnavailable`. To verify attestations, pin the keys with `.with_jwks(jwks)`. See [Pinned keys](/advanced/attestations#pinned-keys).
+
+The client doesn't follow redirects. When the server answers an API request with `301`, `302`, `303`, `307` or `308`, the client returns `Error::Api` with the code `QWED-TRANSPORT-002`, and sends nothing on. A redirect on the attestation key fetch returns `AttestationError::KeysUnavailable`.
+
+Plain http to this machine bypasses any proxy that `HTTP_PROXY` or `ALL_PROXY` names. Other requests still use the proxy.
+
 ## Reading a result
 
 Every verification method returns a `VerificationResponse` that models the server's [DiagnosticResult](/advanced/diagnostics) envelope.
@@ -218,3 +254,5 @@ match client.verify("test").await {
     Err(e) => eprintln!("Error: {}", e),
 }
 ```
+
+`Error` has the variants `Http`, `Auth`, `RateLimit`, `Api`, `Serialization` and `InsecureTransport`. An API request to a base URL that would send the API key in clear text to another machine returns `Error::InsecureTransport`. An API request answered with a redirect returns `Error::Api` with the code `QWED-TRANSPORT-002`. A `match` on `Error` that names every variant needs an `InsecureTransport` arm. See [Server address](#server-address).
