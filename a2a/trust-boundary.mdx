@@ -170,15 +170,23 @@ Each JSON entry requires a non-empty `agent_id`; the other fields are optional. 
 
 ## Token-bucket rate limiting
 
-Rate limiting uses a **token-bucket** algorithm (not fixed-window), providing smooth, fair enforcement:
+Rate limiting uses a **token-bucket** algorithm (not fixed-window), providing smooth, fair enforcement. Each request must pass two limits:
+
+- **Per pair.** Each (sender, receiver) pair gets `max_requests_per_minute` (default `60`).
+- **Per sender.** Each sender gets `max_sender_requests_per_minute` across all its receivers. The default `None` sets it to `max_requests_per_minute`.
+
+A request needs a token from both buckets, so switching `receiver_agent_id` does not reset the sender's limit. The trust boundary checks the sender's bucket first, then the pair bucket. A refused request consumes no tokens from either bucket, stores no new bucket and does not refresh `last_refill`.
 
 ```mermaid
 flowchart LR
-    R["Request"] --> B{"Bucket has<br/>tokens?"}
-    B -->|"Yes"| C["Consume 1 token<br/>→ ALLOWED ✅"]
-    B -->|"No"| D["RATE LIMITED ❌"]
+    R["Request"] --> S{"Sender bucket<br/>has tokens?"}
+    S -->|"No"| D["RATE LIMITED ❌"]
+    S -->|"Yes"| B{"Pair bucket<br/>has tokens?"}
+    B -->|"Yes"| C["Consume 1 token from each<br/>→ ALLOWED ✅"]
+    B -->|"No"| D
 
-    T["Time passes"] -.->|"refill"| B
+    T["Time passes"] -.->|"refill"| S
+    T -.->|"refill"| B
 
     classDef allowed fill:#ecfdf5,stroke:#10b981,color:#065f46;
     classDef blocked fill:#fee2e2,stroke:#ef4444,color:#991b1b;
@@ -188,22 +196,29 @@ flowchart LR
 
 | Property | Value | Description |
 |----------|-------|-------------|
-| **Capacity** | `max_requests_per_minute` | Maximum burst size |
+| **Capacity** | `max_requests_per_minute` (pair), `max_sender_requests_per_minute` (sender) | Maximum burst size |
 | **Refill rate** | `capacity / 60.0` tokens/sec | Smooth refill over time |
-| **Initial tokens** | Full capacity | First request never rate-limited |
+| **Initial tokens** | Full capacity | A new bucket starts full |
+
+The limits count requests, not engine time. The time each message takes is bounded by `engine_timeout_seconds`. See [Engine execution budget](/a2a/interceptor#engine-execution-budget).
 
 ### Configuration
 
 ```python
+from qwed_a2a.security.trust_boundary import TrustBoundary
+
+# 60/min per pair, at most 300/min per sender across all receivers
 boundary = TrustBoundary(
-    max_requests_per_minute=120,  # 2 req/sec sustained
-    default_allow=True,
+    max_requests_per_minute=60,
+    max_sender_requests_per_minute=300,
 )
 ```
 
+When the interceptor builds its own trust boundary, set the same limits on `InterceptorConfig`. See the [configuration reference](/a2a/interceptor#configuration-reference).
+
 ### Automatic eviction
 
-Cold pairs (no requests for 5 minutes) are automatically evicted from the rate-limit map to prevent unbounded memory growth. Eviction runs once per minute.
+Pair and sender buckets idle for more than 5 minutes are evicted to prevent unbounded memory growth. Eviction runs at most once per minute. Refused requests do not count as activity, so refused traffic does not keep a bucket from eviction.
 
 <Tip>
 Rate-limit entries are **only allocated after allowlist checks pass**. This prevents malicious agents from spraying the map with one-off sender/receiver IDs in strict mode.
@@ -213,7 +228,7 @@ Rate-limit entries are **only allocated after allowlist checks pass**. This prev
 
 ## Thread safety
 
-`TrustBoundary` is thread-safe. Every public method runs under a re-entrant instance lock, so you can share one boundary, or one interceptor, across threads. Token-bucket updates are atomic, so concurrent requests cannot admit a pair past its rate limit. Eviction cannot fail with `RuntimeError: dictionary changed size during iteration` while other threads evaluate requests.
+`TrustBoundary` is thread-safe. Every public method runs under a re-entrant instance lock, so you can share one boundary, or one interceptor, across threads. Token-bucket updates are atomic, so concurrent requests cannot admit a pair or a sender past its rate limit. Eviction cannot fail with `RuntimeError: dictionary changed size during iteration` while other threads evaluate requests.
 
 <Note>
 The lock covers one process. Each worker process keeps its own trust and rate-limit state.
@@ -231,11 +246,14 @@ The trust boundary evaluates requests in this exact order:
 | 2 | Receiver on global blocklist? | **BLOCKED** |
 | 3 | Pair explicitly blocked? | **BLOCKED** |
 | 4 | (Strict mode) Sender in allowlist? | **BLOCKED** |
-| 5 | Token bucket has tokens? | **RATE LIMITED** |
+| 5 | Sender's total bucket has tokens? | **RATE LIMITED** |
+| 6 | Pair bucket has tokens? | **RATE LIMITED** |
 | ✅ | All passed | **ALLOWED** |
 
 <Info>
-Steps 1–4 are **stateless** (no side effects). Rate-limit state is only allocated at step 5, after all policy checks pass.
+Steps 1–4 are **stateless** (no side effects). Rate-limit state is only allocated after both rate checks pass.
+
+Called directly, `evaluate()` returns `Sender rate limit exceeded for <redacted sender>: <N>/minute` at step 5 and `Rate limit exceeded for <redacted sender>-><redacted receiver>: <N>/minute` at step 6. Through the interceptor, both return the generic reason described in [Rejections the caller sees](#rejections-the-caller-sees).
 </Info>
 
 ---
@@ -260,7 +278,7 @@ interceptor = A2AVerificationInterceptor(
 
 ### Rejections the caller sees
 
-When the trust boundary refuses a message, the interceptor and `POST /a2a/intercept` return a `blocked` verdict with engine `trust_boundary` and the reason `Trust boundary violation: communication not permitted`. Every refusal returns this same reason: blocklists, pair blocks, the allowlist, sender and receiver scopes, expired grants and the rate limit. The reason does not say which check failed, so a caller cannot use it to map your scopes, your rate limit or which list an agent is on. The caller still sees whether a message was allowed or blocked.
+When the trust boundary refuses a message, the interceptor and `POST /a2a/intercept` return a `blocked` verdict with engine `trust_boundary` and the reason `Trust boundary violation: communication not permitted`. Every refusal returns this same reason: blocklists, pair blocks, the allowlist, sender and receiver scopes, expired grants, and the sender and pair rate limits. The reason does not say which check failed, so a caller cannot use it to map your scopes, your rate limit or which list an agent is on. The caller still sees whether a message was allowed or blocked.
 
 The interceptor logs the specific cause as a warning with the trace ID, with agent IDs redacted:
 

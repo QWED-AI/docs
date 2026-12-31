@@ -136,8 +136,10 @@ flowchart TB
     PB -->|No| DA{"default_allow<br/>= true?"}
     DA -->|No| AL{"Sender<br/>in allowlist?"}
     AL -->|No| Block
-    AL -->|Yes| RL
-    DA -->|Yes| RL{"Token bucket<br/>has tokens?"}
+    AL -->|Yes| SL
+    DA -->|Yes| SL{"Sender bucket<br/>has tokens?"}
+    SL -->|No| Block
+    SL -->|Yes| RL{"Pair bucket<br/>has tokens?"}
     RL -->|No| Block
     RL -->|Yes| Allow["✅ ALLOWED"]
 
@@ -147,7 +149,7 @@ flowchart TB
 
     class Block blocked;
     class Allow allowed;
-    class BL,PB,DA,AL,RL check;
+    class BL,PB,DA,AL,SL,RL check;
 ```
 
 ---
@@ -195,6 +197,8 @@ classDiagram
         +bool enable_code_verification
         +bool block_on_error
         +int max_payload_size_bytes
+        +int max_requests_per_minute
+        +int? max_sender_requests_per_minute
         +List? trusted_agents
     }
 
