@@ -227,7 +227,7 @@ Every call to `intercept()` returns a `VerificationVerdict` with one of five sta
 | Status | Meaning | JWT attestation |
 |--------|---------|-----------------|
 | `verified` | A deterministic engine (finance guard) recomputed the claims and they checked out. The only admissible status. | Signed |
-| `blocked` | Engine detected a violation (bad math, contradiction, dangerous code), or the trust boundary refused the message. Do not forward. | Signed |
+| `blocked` | Engine detected a violation (bad math, contradiction, dangerous code), or the trust boundary refused the message (engine `trust_boundary`, reason `Trust boundary violation: communication not permitted` for every refusal; see [Rejections the caller sees](/a2a/trust-boundary#rejections-the-caller-sees)). Do not forward. | Signed |
 | `heuristic_pass` | Code guard's AST and regex scan, or logic guard's contradiction match, found no problem. Not a proof, and not admissible. | Signed |
 | `unverifiable` | No engine could evaluate the payload (`GENERAL`/`DATA_QUERY`, empty/malformed finance, logic or code payload). No attestation is issued. Not admissible. | **None** |
 | `error` | The engine raised, timed out or was saturated before verification completed. Fail closed; not admissible. See [Error handling](#error-handling). | Signed |

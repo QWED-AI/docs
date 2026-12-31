@@ -25,7 +25,7 @@ boundary = TrustBoundary()  # default_allow=False
 
 allowed, reason = boundary.evaluate("agent-A", "agent-B")
 # allowed = False
-# reason = "Sender 'agent-A' is not in the trust allowlist"
+# reason = "Sender 'ag***-A' is not in the trust allowlist"
 ```
 
 To allow communication, explicitly trust the **sender**:
@@ -257,3 +257,15 @@ interceptor = A2AVerificationInterceptor(
     trust_boundary=boundary,
 )
 ```
+
+### Rejections the caller sees
+
+When the trust boundary refuses a message, the interceptor and `POST /a2a/intercept` return a `blocked` verdict with engine `trust_boundary` and the reason `Trust boundary violation: communication not permitted`. Every refusal returns this same reason: blocklists, pair blocks, the allowlist, sender and receiver scopes, expired grants and the rate limit. The reason does not say which check failed, so a caller cannot use it to map your scopes, your rate limit or which list an agent is on. The caller still sees whether a message was allowed or blocked.
+
+The interceptor logs the specific cause as a warning with the trace ID, with agent IDs redacted:
+
+```text
+Trust boundary rejection (trace_id=a2a_trace_003): Sender 'ro***nt' is globally blocked
+```
+
+`TrustBoundary.evaluate()` still returns the detailed reason when you call it directly from library code.
