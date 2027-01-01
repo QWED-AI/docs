@@ -26,7 +26,7 @@ It validates that:
 | Payload conforms to the schema | `VERIFIED` | `is_valid: true`, `constraint_id: "schema_verifier.schema_valid"` | Present |
 | Payload violates the schema | `VERIFIED` (as-invalid) | `is_valid: false`, `constraint_id: "schema_verifier.schema_violation"`, `issues` | Present |
 | Schema cannot be parsed | `BLOCKED` | `constraint_id: "schema_verifier.parse_error"` | `null` |
-| Unexpected validation error, or data or schema holds a value JSON does not have | `BLOCKED` | `constraint_id: "schema_verifier.validation_error"` | `null` |
+| Unexpected validation error, data or schema holds a value JSON does not have, data holds a cycle, or a reused container expands past 100,000 nodes | `BLOCKED` | `constraint_id: "schema_verifier.validation_error"`, `error_type` | `null` |
 
 A schema violation is a completed, proven verdict, so it is `VERIFIED` — read `developer_fields.is_valid` for the pass/fail outcome and `developer_fields.issues` for per-path detail. `proof_ref` is computed deterministically from a canonical JSON encoding of the schema plus the instance evidence. Unsupported values (non-finite floats such as `NaN` or `±inf`, hostile objects) and cyclic structures fail closed to `BLOCKED` instead of emitting a proof.
 
@@ -225,6 +225,8 @@ result = verifier.verify([1, 2, 2, 3], schema)
 - A set is an array sorted by the `repr` of its items, so `{2, 10}` is `[10, 2]`.
 - A subclass of `dict`, `list`, `str`, `int` or `float` is read as that type.
 - A value JSON does not have, such as a `Decimal`, a date or an object key that is not a string, returns `BLOCKED` with `schema_verifier.validation_error`.
+- A value can hold one dict, list, tuple or set at several places. When the copy meets a container a second time, the verifier counts the size of the value with every route to that container expanded, in one pass. Each container and each other value counts as one node. Past 100,000 nodes, `verify()` and `verify_ucp_transaction()` return `BLOCKED` with `schema_verifier.validation_error` and `error_type` `WorkLimitExceeded`. This applies to the data, the schema and a UCP transaction. Parsed JSON never holds one container at two places, so it meets no such bound. Small reuse, such as `[{}] * 90`, stays verified.
+- A cycle in the data or a UCP transaction returns `BLOCKED` with `schema_verifier.validation_error` and `error_type` `CyclicStructure`. A cycle in the schema returns `BLOCKED` with `schema_verifier.parse_error`.
 
 ```python
 from qwed_new.core.schema_verifier import SchemaVerifier
@@ -234,6 +236,14 @@ schema = {"type": "array", "uniqueItems": True}
 
 result = verifier.verify([{"bad": object()}, {"bad": object()}], schema)
 # -> status: "BLOCKED", constraint_id: "schema_verifier.validation_error"
+
+node = {"total": 1}
+for _ in range(18):
+    node = {"left": node, "right": node}  # one dict at two places, 18 levels deep
+
+result = verifier.verify(node, {"type": "object"})
+# -> status: "BLOCKED", constraint_id: "schema_verifier.validation_error"
+# -> error_type: "WorkLimitExceeded"
 ```
 
 <Info>
