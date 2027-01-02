@@ -29,11 +29,19 @@ The `trace_id` parameter is **required** and must be provided by the caller. Thi
 **Sender identity is bound by the caller, not the message.** Over HTTP, the gateway authenticates each request with a per-agent [API key](/a2a/deployment#gateway-authentication) and overrides `message.sender_agent_id` with the authenticated agent before calling `intercept()`. Direct library callers own identity binding. Pass the identity you authenticated as `authenticated_sender` (on `main`, not in v0.3.0; install [from source](/a2a/quickstart#installation)):
 
 ```python
-verdict = await interceptor.intercept(
-    message,
-    trace_id="a2a_trace_001",
-    authenticated_sender="procurement-agent",
-)
+try:
+    verdict = await interceptor.intercept(
+        message,
+        trace_id="a2a_trace_001",
+        authenticated_sender="procurement-agent",  # the identity your auth layer checked
+    )
+except ValueError as exc:
+    # Not a string, empty, over 256 characters or with control characters:
+    # do not forward the message.
+    raise PermissionError("sender identity is not valid") from exc
+
+if not verdict.status.admissible:
+    raise PermissionError(f"message not admitted: {verdict.status.value}")
 ```
 
 The interceptor then works on a shallow copy of the message with `sender_agent_id` set to that value (stripped of surrounding whitespace); `payload` and `metadata` stay shared with your object. Trust, rate limits, metrics and the attestation bind to it, even if your code changes its message object during the request. A value that is not a string, is empty or whitespace only, is over 256 characters or contains control characters raises `ValueError`.
