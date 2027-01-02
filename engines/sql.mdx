@@ -80,11 +80,16 @@ From v19.0.0 ([GHSA-p7q5-qh55-p85x](https://github.com/QWED-AI/qwed-verification
 
 A `NATURAL JOIN` doesn't name the columns it compares. Pass `schema_ddl`, or write the join with `ON` or `USING`.
 
-From v21.0.0 ([GHSA-f3fw-p8jx-g9vp](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-f3fw-p8jx-g9vp)), the engine also refuses a sensitive column read under another name:
+From v21.0.0 ([GHSA-f3fw-p8jx-g9vp](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-f3fw-p8jx-g9vp)), the engine also refuses a sensitive column read under another name. The rows use this schema, where `password_hash` is the sensitive column, and PostgreSQL unless they say otherwise:
+
+```sql
+CREATE TABLE users (id INT, name TEXT, password_hash TEXT);
+CREATE TABLE t (id INT);
+```
 
 | Query | Without `schema_ddl` | With `schema_ddl` |
 | --- | --- | --- |
-| A column list after the alias of a bracketed join: `SELECT x FROM (users CROSS JOIN t) AS j(a, b, x, d)` | Admitted | Refused, `sensitive_column_access` |
+| A column list after the alias of a bracketed join, where `x` renames `password_hash`: `SELECT x FROM (users CROSS JOIN t) AS j(a, b, x, d)` | Admitted | Refused, `sensitive_column_access` |
 | The alias of a bracketed join, which stands for every table joined in it: `SELECT j.* FROM ((SELECT id FROM t) q CROSS JOIN users) AS j` | Admitted | Refused, `sensitive_column_access` |
 | A bare column with a sensitive column's name as its alias: `SELECT name AS password_hash FROM users`, `SELECT name password_hash FROM users` | Refused, `sensitive_column_access` | Refused, `sensitive_column_access` |
 | A sensitive column after a keyword SQLGlot does not know: `SELECT SQL_CACHE password_hash FROM users` (MySQL) | Refused, `sensitive_column_access` | Refused, `sensitive_column_access` |
