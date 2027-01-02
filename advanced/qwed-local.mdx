@@ -131,8 +131,14 @@ From v11.0.0, `verify()`, `verify_math()` and `verify_logic()` never return `ver
 ```python
 result = client.verify_math("What is the integral of 2x?")
 print(result.value)  # x**2
-print(result.evidence)  # {"method": "sympy_eval", ...}
+print(result.evidence)  # {"method": "sympy_eval_safe", ...}
 ```
+
+The model writes the SymPy expression, so `verify_math` evaluates it only when it passes an allow-list. From v22.0.0 ([GHSA-f779-mxc5-p58f](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-f779-mxc5-p58f)), the expression may call an allowed function but not pass one as a value: `sympy.symbols("y", cls=sympy.simplify)`, `sympy.simplify(x, measure=sympy.expand)` and a bare `sympy.simplify` are refused. `Symbol`, `symbols`, `Rational` and `Integer` take a string only as a positional argument, and keyword values only `True` or `False`, such as `sympy.symbols("a b", real=True)`. The constants `sympy.pi`, `E`, `oo`, `zoo` and `nan` are values. A refused expression returns `verified=False`, no `value`, and the error `SymPy verification failed: the expression is not allowed`.
+
+<Warning>
+**Use v22.0.0 or later with `verify_math`.** Up to v21.0.0, an expression such as `sympy.symbols("<code>", cls=sympy.simplify)` ran the text as Python code, as the user who runs `QWEDLocal`. A prompt injection in the query can make the model write one.
+</Warning>
 
 ### 2. Logic verification (Z3)
 
