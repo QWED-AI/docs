@@ -6,7 +6,7 @@ icon: "shield-check"
 ---
 
 <Note>
-**QWED v20.0.0 is the current release.** The Go module path ends in `/v20`. Releases since v11.0.0 fix more security advisories and refuse some requests that earlier releases accepted. Read the [v20 release notes](https://github.com/QWED-AI/qwed-verification/releases/tag/v20.0.0), the [v19 upgrade steps](https://github.com/QWED-AI/qwed-verification/releases/tag/v19.0.0) if you come from v18 or earlier, and the [changelog](/changelog) before you upgrade.
+**QWED v22.0.0 is the current release.** The Go module path ends in `/v22`. Releases since v11.0.0 fix more security advisories and refuse some requests that earlier releases accepted. Read the [v22 release notes](https://github.com/QWED-AI/qwed-verification/releases/tag/v22.0.0), the [v21 upgrade steps](https://github.com/QWED-AI/qwed-verification/releases/tag/v21.0.0) if you come from v20 or earlier, and the [changelog](/changelog) before you upgrade.
 </Note>
 
 ## What is QWED?
@@ -75,10 +75,10 @@ flowchart LR
 ## Quick start (5 minutes)
 
 ```bash
-pip install qwed==20.0.0
+pip install qwed==22.0.0
 ```
 
-The examples below use the `qwed` CLI that this installs. The `qwedai/qwed-verification:20.0.0` Docker image runs the API server instead; see [Self-hosting](/advanced/self-hosting#docker).
+The examples below use the `qwed` CLI that this installs. The `qwedai/qwed-verification:22.0.0` Docker image runs the API server instead; see [Self-hosting](/advanced/self-hosting#docker).
 
 ```bash
 # Run Math, Logic, SQL and Code on known cases (no LLM needed)
@@ -130,17 +130,17 @@ To prove a claim from its conditions with Z3, see [Logic verification](/getting-
   Explore core, analysis, and specialized engines.
 </Card>
 
-## What's new in v19 and v20
+## What's new in v21 and v22
 
 <AccordionGroup>
-  <Accordion title="v20: guards don't verify what they haven't read" icon="shield-check" defaultOpen>
-    `ConfigGuard` and `MCPPoisonGuard` refuse a value of a type they can't read, where they skipped it before. `SchemaVerifier` reads numbers, equality and formats as JSON Schema does. `QWEDLocal` runs a model's maths and logic under a time limit. [Read the changelog →](/changelog)
+  <Accordion title="v22: a model's maths can no longer run code" icon="shield-check" defaultOpen>
+    `QWEDLocal.verify_math` refuses a model's SymPy expression that passes a function as a value, such as `sympy.symbols("<code>", cls=sympy.simplify)`, which ran the text as Python ([GHSA-f779-mxc5-p58f](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-f779-mxc5-p58f)). On Node, the TypeScript SDK sends plain `http://` to this machine past any proxy. `SchemaVerifier` stops at a work bound on a value that reuses a container, and an agent tool's daily limit holds. [Read the changelog →](/changelog)
   </Accordion>
-  <Accordion title="v19: joins on protected columns, and plain HTTP" icon="database">
-    `SQLVerifier` refuses a query that reads a protected column through a join ([GHSA-p7q5-qh55-p85x](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-p7q5-qh55-p85x)). The TypeScript, Go and Rust SDKs refuse to send the API key over plain `http://` to another machine, as the Python SDK does since v18.
+  <Accordion title="v21: bracketed joins and SQL_CACHE, and exact invoice totals" icon="database">
+    `SQLVerifier` refuses a query that reads a protected column through the alias of a bracketed join (with a schema) or after a keyword such as `SQL_CACHE` ([GHSA-f3fw-p8jx-g9vp](https://github.com/QWED-AI/qwed-verification/security/advisories/GHSA-f3fw-p8jx-g9vp)). `money.verify_invoice_total` compares totals exactly, at each currency's minor unit.
   </Accordion>
   <Accordion title="Before you upgrade" icon="triangle-exclamation">
-    The Go module path moves to `/v20`. Pass objects to `ConfigGuard` as dicts. If you come from v18 or earlier, read the v19 upgrade steps too. [v20 upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v20.0.0) · [v19 upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v19.0.0)
+    The Go module path moves to `/v22`. In v22, `QWEDLocal` refuses an expression that passes a function as a value, and a `max_uses_per_day` of `0` refuses every use. In v21, a bare column given a protected column's name as its alias is refused, and `verify_invoice_total` compares totals exactly unless you pass a tolerance. [v22 upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v22.0.0) · [v21 upgrade steps →](https://github.com/QWED-AI/qwed-verification/releases/tag/v21.0.0)
   </Accordion>
 </AccordionGroup>
 
