@@ -26,7 +26,27 @@ The `trace_id` parameter is **required** and must be provided by the caller. Thi
 </Info>
 
 <Warning>
-**Sender identity is bound by the caller, not the message.** Over HTTP, the gateway authenticates each request with a per-agent [API key](/a2a/deployment#gateway-authentication) and overrides `message.sender_agent_id` with the authenticated agent before calling `intercept()`. Direct library callers get no such override: you own identity binding and must never pass an untrusted `sender_agent_id` to `intercept()`.
+**Sender identity is bound by the caller, not the message.** Over HTTP, the gateway authenticates each request with a per-agent [API key](/a2a/deployment#gateway-authentication) and overrides `message.sender_agent_id` with the authenticated agent before calling `intercept()`. Direct library callers own identity binding. Pass the identity you authenticated as `authenticated_sender` (on `main`, not in v0.3.0; install [from source](/a2a/quickstart#installation)):
+
+```python
+try:
+    verdict = await interceptor.intercept(
+        message,
+        trace_id="a2a_trace_001",
+        authenticated_sender="procurement-agent",  # the identity your auth layer checked
+    )
+except ValueError as exc:
+    # Not a string, empty, over 256 characters or with control characters:
+    # do not forward the message.
+    raise PermissionError("sender identity is not valid") from exc
+
+if not verdict.status.admissible:
+    raise PermissionError(f"message not admitted: {verdict.status.value}")
+```
+
+The interceptor then works on a shallow copy of the message with `sender_agent_id` set to that value (stripped of surrounding whitespace); `payload` and `metadata` stay shared with your object. Trust, rate limits, metrics and the attestation bind to it, even if your code changes its message object during the request. A value that is not a string, is empty or whitespace only, is over 256 characters or contains control characters raises `ValueError`.
+
+Without `authenticated_sender`, `sender_agent_id` is an unauthenticated claim: a caller naming another agent spends that agent's rate limit. The interceptor logs a warning when `authenticated_sender` is missing, at most once a minute per interceptor. Never pass an untrusted `sender_agent_id` to `intercept()`.
 </Warning>
 
 ---
@@ -46,7 +66,7 @@ The `trace_id` parameter is **required** and must be provided by the caller. Thi
     - Global blocklist check
     - Pair-level block check
     - Allowlist check (in strict mode)
-    - Token-bucket rate limiting
+    - Per-sender and per-pair token-bucket rate limiting
 
     Any agent IDs in `config.trusted_agents` are pre-added to the trust boundary allowlist at interceptor construction time. There is **no separate bypass step** — trusted agents still flow through engine routing and receive a normal verdict.
   </Step>
@@ -227,7 +247,7 @@ Every call to `intercept()` returns a `VerificationVerdict` with one of five sta
 | Status | Meaning | JWT attestation |
 |--------|---------|-----------------|
 | `verified` | A deterministic engine (finance guard) recomputed the claims and they checked out. The only admissible status. | Signed |
-| `blocked` | Engine detected a violation (bad math, contradiction, dangerous code), or the trust boundary refused the message. Do not forward. | Signed |
+| `blocked` | Engine detected a violation (bad math, contradiction, dangerous code), or the trust boundary refused the message (engine `trust_boundary`, reason `Trust boundary violation: communication not permitted` for every refusal; see [Rejections the caller sees](/a2a/trust-boundary#rejections-the-caller-sees)). Do not forward. | Signed |
 | `heuristic_pass` | Code guard's AST and regex scan, or logic guard's contradiction match, found no problem. Not a proof, and not admissible. | Signed |
 | `unverifiable` | No engine could evaluate the payload (`GENERAL`/`DATA_QUERY`, empty/malformed finance, logic or code payload). No attestation is issued. Not admissible. | **None** |
 | `error` | The engine raised, timed out or was saturated before verification completed. Fail closed; not admissible. See [Error handling](#error-handling). | Signed |
@@ -313,6 +333,8 @@ The `InterceptorConfig` controls which engines are active:
 | `block_on_error` | `bool` | `True` | Deprecated, no effect. Engine errors always fail closed with an `error` verdict; setting it to `False` logs a deprecation warning. Kept for config compatibility. |
 | `max_payload_size_bytes` | `int` | `1,048,576` | Maximum payload size (1 MiB; allowed range 1 KiB to 10 MiB). Enforced on the HTTP body (`413`) and in `intercept()` (`blocked`). See [Request size limits](#request-size-limits). |
 | `engine_timeout_seconds` | `float` | `5.0` | Wall-clock budget per engine run. Must be greater than 0 and at most 60. Exceeding it returns `error` (engine `engine_timeout`). See [Engine execution budget](#engine-execution-budget). |
+| `max_requests_per_minute` | `int` | `60` | Rate limit for each (sender, receiver) pair. Strict integer from 1 to 1,000,000. On `main`, not in v0.3.0. |
+| `max_sender_requests_per_minute` | `int \| None` | `None` | Rate limit on a sender's total traffic across all receivers. `None` means the pair limit. Strict integer from 1 to 1,000,000. On `main`, not in v0.3.0. |
 | `trusted_agents` | `List[str]?` | `None` | Agent IDs pre-added to the trust boundary allowlist at startup. These agents still run through the appropriate verification engine — they are not bypassed. |
 
 ```python
@@ -326,6 +348,8 @@ config = InterceptorConfig(
     trusted_agents=["internal-orchestrator-001"],
 )
 ```
+
+`max_requests_per_minute` and `max_sender_requests_per_minute` set the limits of the `TrustBoundary` the interceptor builds itself. The HTTP gateway builds its interceptor this way, so `configure_interceptor(InterceptorConfig(max_sender_requests_per_minute=300))` tunes the gateway's limits. A `trust_boundary` you pass explicitly keeps its own limits. Each call to `configure_interceptor()` builds a new trust boundary, so it also resets every rate-limit bucket. See [Token-bucket rate limiting](/a2a/trust-boundary#token-bucket-rate-limiting).
 
 ### Request size limits
 
