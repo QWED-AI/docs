@@ -170,6 +170,10 @@ Each JSON entry requires a non-empty `agent_id`; the other fields are optional. 
 
 ## Token-bucket rate limiting
 
+<Note>
+On `main`, not yet in a release: v0.3.0, the current release on PyPI, does not have the per-sender limit. Install [from source](/a2a/quickstart#installation) to use it.
+</Note>
+
 Rate limiting uses a **token-bucket** algorithm (not fixed-window), providing smooth, fair enforcement. Each request must pass two limits:
 
 - **Per pair.** Each (sender, receiver) pair gets `max_requests_per_minute` (default `60`).
@@ -278,9 +282,13 @@ interceptor = A2AVerificationInterceptor(
 
 ### Rejections the caller sees
 
+<Note>
+On `main`, not yet in a release: v0.3.0, the current release on PyPI, returns the detailed reason to the caller. Install [from source](/a2a/quickstart#installation) to use it.
+</Note>
+
 When the trust boundary refuses a message, the interceptor and `POST /a2a/intercept` return a `blocked` verdict with engine `trust_boundary` and the reason `Trust boundary violation: communication not permitted`. Every refusal returns this same reason: blocklists, pair blocks, the allowlist, sender and receiver scopes, expired grants, and the sender and pair rate limits. The reason does not say which check failed, so a caller cannot use it to map your scopes, your rate limit or which list an agent is on. The caller still sees whether a message was allowed or blocked.
 
-The interceptor logs the specific cause as a warning with the trace ID, with agent IDs redacted:
+The interceptor logs the specific cause as a warning with the trace ID, and redacts the agent IDs:
 
 ```text
 Trust boundary rejection (trace_id=a2a_trace_003): Sender 'ro***nt' is globally blocked
