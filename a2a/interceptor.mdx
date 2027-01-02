@@ -36,7 +36,7 @@ verdict = await interceptor.intercept(
 )
 ```
 
-The interceptor then works on its own copy of the message with `sender_agent_id` set to that value (stripped of surrounding whitespace). Trust, rate limits, metrics and the attestation bind to it, even if your code changes its message object during the request. A value that is not a string, is empty or whitespace only, is over 256 characters or contains control characters raises `ValueError`.
+The interceptor then works on a shallow copy of the message with `sender_agent_id` set to that value (stripped of surrounding whitespace); `payload` and `metadata` stay shared with your object. Trust, rate limits, metrics and the attestation bind to it, even if your code changes its message object during the request. A value that is not a string, is empty or whitespace only, is over 256 characters or contains control characters raises `ValueError`.
 
 Without `authenticated_sender`, `sender_agent_id` is an unauthenticated claim: a caller naming another agent spends that agent's rate limit. The interceptor logs a warning when `authenticated_sender` is missing, at most once a minute per interceptor. Never pass an untrusted `sender_agent_id` to `intercept()`.
 </Warning>
@@ -341,7 +341,7 @@ config = InterceptorConfig(
 )
 ```
 
-`max_requests_per_minute` and `max_sender_requests_per_minute` set the limits of the `TrustBoundary` the interceptor builds itself. The HTTP gateway builds its interceptor this way, so `configure_interceptor(InterceptorConfig(max_sender_requests_per_minute=300))` tunes the gateway's limits. A `trust_boundary` you pass explicitly keeps its own limits. See [Token-bucket rate limiting](/a2a/trust-boundary#token-bucket-rate-limiting).
+`max_requests_per_minute` and `max_sender_requests_per_minute` set the limits of the `TrustBoundary` the interceptor builds itself. The HTTP gateway builds its interceptor this way, so `configure_interceptor(InterceptorConfig(max_sender_requests_per_minute=300))` tunes the gateway's limits. A `trust_boundary` you pass explicitly keeps its own limits. Each call to `configure_interceptor()` builds a new trust boundary, so it also resets every rate-limit bucket. See [Token-bucket rate limiting](/a2a/trust-boundary#token-bucket-rate-limiting).
 
 ### Request size limits
 
